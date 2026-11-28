@@ -248,9 +248,10 @@ try {
       }
 
       // the web renderer's own files, e.g. /web/parts.js, its fonts, e.g. /web/fonts/fonts.css, and
-      // its icons, e.g. /web/icons/cube.svg
+      // its icons, e.g. /web/icons/cube.svg or /web/fonts/phosphor/fill/style.css. Each folder is
+      // only word characters and dashes, so no path leaves web/
       const asset = url.pathname.match(
-        /^\/web\/((?:fonts\/|icons\/|images\/)?[\w-]+\.(js|css|woff2|svg))$/,
+        /^\/web\/((?:(?:fonts|icons|images)(?:\/[\w-]+)*\/)?[\w-]+\.(js|css|woff2|svg))$/,
       )
       if (asset) {
         const types: Record<string, string> = {

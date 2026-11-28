@@ -12,10 +12,19 @@ Its main dialects:
 Programs are written as a linked index of **refs**. A ref is a declaration of inherited links, data, views and code.
 
 ```kdl
-Todo Sql.DurableTable Scheduled.Table remind_to="+18085550100" {
-  title Sql.Text comment="What to do"
+// A todo list: todos in a table, and a screen to add them and tick them off.
+package Todo \
+  "@indexes/core/index" \
+  "@indexes/core/sql" \
+  "@indexes/core/ui"
+
+// Something to do. It's a table in the host's database, so each todo is a record.
+Todo Sql.DurableTable {
+  // The task to do, e.g. `"Call Ana"`.
+  title Sql.Text
   done Sql.Boolean default=#false
 
+  // The todos' screen. Its state is its own slots, and its layout is in the ui dialect.
   view UI.View {
     state {
       draft Index.String default=""
@@ -35,41 +44,48 @@ Todo Sql.DurableTable Scheduled.Table remind_to="+18085550100" {
             }
           }
         }
-        list todos as="todo" empty="Nothing to do" {
-          row gap=12 {
-            checkbox todo.done {
-              on-change {
-                self toggle id: todo.id
-                let todos = self open
+        list empty="Nothing to do" {
+          for: todo in: todos {
+            row gap=12 {
+              checkbox todo.done {
+                on-change {
+                  self toggle id: todo.id
+                  let todos = self open
+                }
               }
+              text todo.title
             }
-            text todo.title
           }
         }
       }
     }
   }
 
-  open Todo.Todo.findMany comment="The todos still to do" {
+  // The todos still to do.
+  open Todo.Todo.findMany {
     input {
       not done=#true
     }
   }
 
-  toggle Index.Code comment="Flips a todo between done and not, and answers it" {
+  // Flips a todo between done and not, and answers it.
+  toggle Index.Code {
     input {
+      // The todo's id.
       id Index.Number
     }
+    output Todo.Todo
 
     (code)source {
       let todo = self find id: input.id
-      self update id: input.id done: todo.done.not
+      let done = not: todo.done
+      self update id: input.id done: done
     }
   }
 }
 ```
 
-By linking `Sql.DurableTable`, `Todo.Todo` inherits all the functions of a sqlite database on a CloudFlare durable object. Its `view` is a screen in the ui dialect: ref data may be bound to part (component) arguments directly. Its handlers, e.g. `on-tap`, and its `toggle` run in the code dialect, and `open` is `findMany` with its input bound.
+By linking `Sql.DurableTable`, `Todo.Todo` inherits the functions of a table in the host's own database, e.g. `find`, `create` and `update`. Its `view` is a screen in the ui dialect: ref data may be bound to part (component) arguments directly. Its handlers, e.g. `on-tap`, and its `toggle` run in the code dialect, and `open` is `findMany` with its input bound.
 
 Programmers use the browser to read the index and commit changes to data, code or UI slots.
 
