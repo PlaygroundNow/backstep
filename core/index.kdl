@@ -1,0 +1,1623 @@
+// The base package every other package builds on. It holds the refs, types, series, dialects and
+// code that make up the index. The interpreter implements lookup, the index, code and parse
+// dialects and the built-in functions itself, so nothing here has a source but the code dialect's
+// syntax.
+//
+// [Kdl](Kdl) describes the nodes the dialects read, and [Run](Run) describes a run of code.
+package Index "@indexes/core/kdl" "@indexes/core/run"
+
+// The base of every ref and slot, like the prototype every object in Self inherits from. A ref or
+// slot inherits the slots of what it links.
+//
+// When you look up a name, lookup finds the ref's or slot's own slots first, then each link's, left
+// to right, depth-first, and the first match wins. Because of this, a ref overrides what it links
+// by declaring a slot of the same name.
+Ref {
+  // The refs whose links lead to it, e.g. `Todo.Todo` for `Scheduled.Table`. Built in.
+  linkedBy Index.Code {
+    output Index.List
+  }
+
+  // The name of its first own slot whose links lead to a path, e.g. `due` for `Todo.Todo` and
+  // `Scheduled.At`. Built in.
+  slotLinking Index.Code {
+    input {
+      // The path to look for, e.g. `Scheduled.At`.
+      path Index.String
+    }
+    output Index.String
+  }
+
+  // Its slot by a name held in a variable, the way a line reads it, e.g. `record get: column`.
+  // Built in.
+  get Index.Code {
+    input {
+      // The slot's name, e.g. `due`.
+      name Index.String
+    }
+  }
+
+  // The path of the ref or slot, e.g. `Todo.Todo`. Built in.
+  path Index.Code {
+    output Index.String
+  }
+
+  // Makes a record that links it, with its input as the record's slots, e.g. `Scheduled.Scheduled
+  // new ref: Todo.Todo`. The slots of `from` come first, e.g. `self new from: data id: 1`. Each
+  // slot is typed as the ref declares it, e.g. a todo's `due` is a time. Built in.
+  new Index.Code {
+    // The record's slots, any, e.g. `ref: Todo.Todo`.
+    input Index.Ref
+  }
+
+  // Fails the run with it as the error. Its input is the details, e.g. `Sql.RecordNotFound raise
+  // table: Todo.Todo id: 9`. Built in.
+  raise Index.Code {
+    // The error's details, any, e.g. `table: Todo.Todo id: 9`.
+    input Index.Ref
+  }
+
+  // The JSON text of the value, e.g. `{"done":true}`, for the host or a database. Built in.
+  toJson Index.Code {
+    output Index.String
+  }
+
+  // The value as KDL in the index dialect, under a name. Its values are its links, except
+  // [Index.Ref](Index.Ref), which every slot links, e.g. `at Todo.Todo.remind
+  // "example/todo.kdl:105"`. Built in.
+  toKdl Index.Code {
+    input {
+      // The node's name, e.g. `at`, or `-` if it has none.
+      name Index.String Index.Optional
+      // The spaces to put before each line.
+      indent Index.String Index.Optional
+    }
+    output Index.String
+  }
+
+  // The value itself, since it's a value, so the value or block given for nothing isn't needed,
+  // e.g. `row.value ifAbsent: row.detail`. Built in.
+  ifAbsent Index.Code {
+    input {
+      // The value for nothing, or a block run only for nothing, e.g. `{ Browser.NamePrompt new }`.
+      value
+    }
+  }
+
+  // `#true` when the value is a value, which it always is, e.g. `row.from exists`. Built in.
+  exists Index.Code {
+    output Index.Boolean
+  }
+
+  // `#true` when the value is nothing, which it never is. Built in.
+  isNothing Index.Code {
+    output Index.Boolean
+  }
+
+  // `#true` when it's one of some values, compared as `is` compares them, e.g. `kind in: "code"
+  // "view"`, or one of a list's items. Built in.
+  in Index.Code {
+    input {
+      // The values, which are a list if there is more than one, or a list.
+      values
+    }
+    output Index.Boolean
+  }
+
+  // `#true` when it's the same as another. That means the same value, the same typed value's text,
+  // or the same ref, slot or record, by what it holds. Built in.
+  is Index.Code {
+    input {
+      // The value to compare with, e.g. `"kdl"` in `extension is "kdl"`.
+      other Index.Optional
+    }
+    output Index.Boolean
+  }
+
+  // `#true` when it isn't the same as another. Built in.
+  isNot Index.Code {
+    input {
+      // The value to compare with, e.g. `"kdl"` in `extension isNot "kdl"`.
+      other Index.Optional
+    }
+    output Index.Boolean
+  }
+
+  // Sends it a message named in a variable. The rest of its input is the message's, e.g. `record
+  // send selector: name id: 1`. Built in.
+  send Index.Code {
+    // The message's name, as `selector:`, and its input, any.
+    input Index.Ref
+  }
+}
+
+// The reflection of refs and slots, as Self has it. A mirror is how you ask what a ref or slot
+// holds and links, e.g. `Mirror links of: slot`, not `slot links`. That way a slot's own names,
+// e.g. a [Kdl.Node](Kdl.Node)'s `children`, never hide these.
+Mirror Index.Ref {
+  // The names of its own slots, in order, e.g. `title`, `done` and `due` for `Todo.Todo`. Built in.
+  slots Index.Code {
+    input {
+      // The ref or slot to look at.
+      of
+    }
+    output Index.List
+  }
+
+  // The names of its own slots that hold a value, typed values among them, and not a slot, e.g.
+  // `method` and `path` for an HTTP event slot. Built in.
+  values Index.Code {
+    input {
+      // The ref or slot to look at.
+      of
+    }
+    output Index.List
+  }
+
+  // Its own slots that are slots and not values, in order. Built in.
+  children Index.Code {
+    input {
+      // The ref or slot to look at.
+      of
+    }
+    output Index.List
+  }
+
+  // The paths it links, in order, e.g. `Sql.DurableTable` and `Scheduled.Table` for `Todo.Todo`.
+  // Built in.
+  links Index.Code {
+    input {
+      // The ref or slot to look at.
+      of
+    }
+    output Index.List
+  }
+
+  // The ref or slot it's a slot of, e.g. `Todo.Todo` for `Todo.Todo.remind`, or nothing for a ref.
+  // Built in.
+  owner Index.Code {
+    input {
+      // The slot to look at.
+      of
+    }
+  }
+
+  // The path of a ref or slot, e.g. `Todo.Todo.remind`, or nothing for a record. Built in.
+  path Index.Code {
+    input {
+      // The ref or slot to look at.
+      of
+    }
+    output Index.String
+  }
+
+  // `#true` when its links reach a path, directly or through what they link. A value leads nowhere.
+  // Built in.
+  leadsTo Index.Code {
+    input {
+      // The ref, slot or value to look at.
+      of
+      // The path to reach, e.g. `Index.Code`.
+      path Index.String
+    }
+    output Index.Boolean
+  }
+
+  // Its first link, resolved, that leads to a path, e.g. `Todo.Todo.remind` for an event slot and
+  // `Index.Code`, or nothing. Built in.
+  linked Index.Code {
+    input {
+      // The ref or slot to look at.
+      of
+      // The path to reach, e.g. `Index.Code`.
+      path Index.String
+    }
+  }
+
+  // The annotation of the dialect a slot is in, e.g. `code` for a `(code)` source, or nothing.
+  // Built in.
+  dialect Index.Code {
+    input {
+      // The ref or slot to look at.
+      of
+    }
+    output Index.String
+  }
+
+  // The line its node starts on in its package's text, e.g. 70 for `Todo.Todo.toggle`, or nothing.
+  // Built in.
+  line Index.Code {
+    input {
+      // The ref or slot to look at.
+      of
+    }
+    output Index.Number
+  }
+
+  // Its comment, e.g. a ref's description, or nothing. Built in.
+  comment Index.Code {
+    input {
+      // The ref or slot to look at.
+      of
+    }
+    output Index.String
+  }
+
+  // The module of the package it's in, e.g. `example/todo.kdl` for `Todo.Todo.toggle`. Built in.
+  module Index.Code {
+    input {
+      // The ref or slot to look at.
+      of
+    }
+    output Index.String
+  }
+
+  // The text of its node, as its package's text has it, e.g. `toggle Index.Code … { … }`. Built in.
+  source Index.Code {
+    input {
+      // The ref or slot to look at.
+      of
+    }
+    output Index.String
+  }
+
+  // Its package's text with its node's text replaced, e.g. to commit an edit of one slot. Built in.
+  replace Index.Code {
+    input {
+      // The ref or slot whose node is replaced.
+      of
+      // The node's new text.
+      text Index.String
+    }
+    output Index.String
+  }
+
+  // The body of a slot, what it holds in its dialect, without its header. That's the lines inside
+  // its own dialect's node, e.g. a `(ui)` fragment's, or the lines inside its source's or layout's,
+  // e.g. a code slot's `(code)source` or a screen's `(ui)layout`.
+  //
+  // It answers them as text without their indent, and the line the first is on in its package. A
+  // slot with neither, e.g. a built-in, answers nothing. Built in.
+  body Index.Code {
+    input {
+      // The slot to read, e.g. `Todo.Todo.toggle`.
+      of
+    }
+  }
+
+  // Its package's text with its body replaced, e.g. a code slot's edited lines. They're indented to
+  // sit inside its braces, and the rest stays as it's written. Built in.
+  replaceBody Index.Code {
+    input {
+      // The slot with a body, e.g. `Todo.Todo.toggle`.
+      of
+      // The body's new lines.
+      text Index.String
+    }
+    output Index.String
+  }
+
+  // The slots of a ref or slot as the browser lists them: its own first, then each link's, left to
+  // right, depth-first, each name once, as lookup finds it. They're ordered by kind: values,
+  // source, slots, events, views, menus, then code.
+  //
+  // Each has its name, its path where it's declared, and its kind: `value`, `slot`, `event`,
+  // `code`, `view` for a `(ui)` screen, `menu` for a `(menu)` one, or `source` for another
+  // dialect's. A value has the value and its type. Any other has its links, its first link's name
+  // for a detail, e.g. `Code`, and how many slots of its own it holds. An inherited one also has
+  // the path it's from and the link of this one it came through. Built in.
+  entries Index.Code {
+    input {
+      // The ref or slot to list.
+      of
+    }
+    output Index.List
+  }
+
+  // Its package's text with one property of its node changed, e.g. `remind_to` on `Todo.Todo`, or
+  // `comment`. With no value, it takes the property off. With links, it makes the property a slot
+  // of its own that links them, e.g. `theme=Browser.Theme` as `theme Browser.Theme`.
+  //
+  // The rest stays as it's written, comments and spacing too, e.g. to commit an edit of a value.
+  // Built in.
+  set Index.Code {
+    input {
+      // The ref or slot whose node holds the property.
+      of
+      // The property's name, e.g. `remind_to`, or `comment`.
+      name Index.String
+      // The property's new value, or nothing to take it off.
+      value Index.Optional
+      // The links to make it a slot of its own with, in place of a value, e.g. `Browser.Theme`.
+      links Index.List Index.Optional
+    }
+    output Index.String
+  }
+
+  // Its package's text with a node added in its block, e.g. a new slot. The node goes on a line of
+  // its own before the closing brace, indented as its block's are, or in a block given to it. Built
+  // in.
+  insert Index.Code {
+    input {
+      // The ref or slot the node goes in, e.g. `Todo.Todo`.
+      in
+      // The node's text, e.g. `due Index.Time`, or a code slot over many lines.
+      text Index.String
+    }
+    output Index.String
+  }
+
+  // Its package's text without its node, and without the node's line if it was alone there. Built
+  // in.
+  remove Index.Code {
+    input {
+      // The ref or slot to remove.
+      of
+    }
+    output Index.String
+  }
+
+  // Its package's text with its node's name changed, or the name of one of its properties, e.g. a
+  // value's. The property then moves to its node's end. Built in.
+  rename Index.Code {
+    input {
+      // The ref or slot to rename.
+      of
+      // The new name, e.g. `heading`.
+      name Index.String
+      // The name of a property to change instead, e.g. `remind_to`.
+      property Index.String Index.Optional
+    }
+    output Index.String
+  }
+
+  // Its package's text with its node's values, its links, replaced by these. Built in.
+  relink Index.Code {
+    input {
+      // The ref or slot to relink.
+      of
+      // The new links, in order, e.g. `Sql.DurableTable`.
+      links Index.List
+    }
+    output Index.String
+  }
+
+  // Its own slots, each with its name, path, links, and the value it holds if it holds one, e.g.
+  // for the browser. Built in.
+  outline Index.Code {
+    input {
+      // The ref or slot to outline.
+      of
+    }
+    output Index.List
+  }
+
+  // The [Kdl.Node](Kdl.Node) a slot in a dialect was read from, e.g. for `Todo.Todo.view.layout`,
+  // or nothing for a slot in none. Built in.
+  node Index.Code {
+    input {
+      // The slot in a dialect.
+      of
+    }
+  }
+
+  // The type of a value, e.g. `Index.String` for `"Add"`, `Index.Time` for a time, `Todo.Todo` for
+  // a todo, or `Index.Nothing`. Built in.
+  type Index.Code {
+    input {
+      // Any value, or nothing.
+      of
+    }
+    output Index.String
+  }
+
+  // The value at a path, e.g. `todo.title`. Its first name's value comes from `names`, or else the
+  // path is in the index. Each step after it is read as a line reads it, and a built-in with no
+  // input answers for itself, e.g. `todos.length`. Built in.
+  read Index.Code {
+    input {
+      // The path to read, e.g. `todo.title`.
+      path Index.String
+      // The names it reads from, e.g. a screen's `state`.
+      names Index.Optional
+    }
+  }
+
+  // Sets one of a slot's own slots by a name in a variable, or removes it if given nothing. Answers
+  // the slot, e.g. `Mirror put in: state name: key value: given`. Built in.
+  put Index.Code {
+    input {
+      // The slot to set it on.
+      in
+      name Index.String
+      value Index.Optional
+    }
+  }
+
+  // Makes a slot that links a list of paths, or any values, e.g. a KDL node's. Its slots are a copy
+  // of `from`'s. Built in.
+  make Index.Code {
+    input {
+      links Index.List
+      // A slot whose slots it copies.
+      from Index.Optional
+    }
+  }
+
+  // Each of its own slots' values as text, by name. A value that changed since, even in place, e.g.
+  // a list added to, then compares as different, e.g. a screen's state before and after an action.
+  // Built in.
+  fingerprints Index.Code {
+    input {
+      // The slot or record to take fingerprints of, e.g. a screen's state.
+      of
+    }
+  }
+
+  // A copy of a slot. It links the same, and its own slots are a copy. Built in.
+  copy Index.Code {
+    input {
+      // The slot to copy.
+      of
+    }
+  }
+}
+
+// The place the program's packages are kept, as text. The CLI keeps a folder of files, and a
+// Durable Object keeps rows in its database. Because the store is the host's, the same program runs
+// on both. The host provides it.
+Store Index.Ref {
+  // A package's text, by its module, e.g. `example/todo.kdl`. The host provides it.
+  read Index.Code {
+    input {
+      module Index.String
+    }
+    output Index.String
+  }
+
+  // Keeps a package's text, by its module. The host provides it, and only
+  // [Index.Program.commit](Index.Program.commit) calls it, once the text boots.
+  write Index.Code {
+    input {
+      module Index.String
+      text Index.String
+    }
+  }
+}
+
+// The event of a package committed and the program booted again with it. It's dispatched in the new
+// program, e.g. so screens redraw.
+Committed Events.Event {
+  // The module committed, e.g. `example/todo.kdl`.
+  module Index.String
+  // The hash of its text, now.
+  hash Index.String
+}
+
+// The failure of a commit made against a text that's since changed, e.g. by someone else's commit.
+// Its base isn't the current text's hash.
+CommitStale Index.Ref
+
+// A line found in a package, by [Index.Program.find](Index.Program.find) or
+// [Index.Program.references](Index.Program.references), e.g. line 1250 of `core/browser.kdl`, `let
+// toast "Committed"`, in `Browser.Browser.editor`.
+Match Index.Ref {
+  // The innermost ref or slot holding the line, e.g. `Browser.Browser.editor`.
+  path Index.String
+  // The module of its package, e.g. `core/browser.kdl`.
+  module Index.String
+  // Its line in its package, from 1, e.g. `1250`.
+  line Index.Number
+  // The line as it's written, e.g. `let toast = UI.Toast message: "Committed"`, with its indent.
+  text Index.String
+}
+
+// The answers the running program keeps by a key, so it doesn't do the same work again, e.g. a part
+// drawn, kept by what it read. The cache empties when the program boots again, e.g. after a commit,
+// and when it grows past what it keeps.
+Cache Index.Ref {
+  // The answer kept under a key, or nothing. Built in.
+  at Index.Code {
+    input {
+      // The key the answer is kept under, e.g. `Browser.Browser.column|412|5.1|{…}`.
+      key Index.String
+    }
+  }
+
+  // Keeps an answer under a key, and answers it. Built in.
+  keep Index.Code {
+    input {
+      key Index.String
+      // The answer to keep, e.g. a [UI.Part](UI.Part).
+      value
+    }
+  }
+}
+
+// The error a block failed with, as `try:`'s `catch:` has it. It holds the error's message, its ref
+// path, e.g. `Sql.RecordNotFound`, and its cause, its details.
+Error Index.Ref {
+  message Index.String
+  cause Index.Optional
+}
+
+// Code that may fail, run without failing the run.
+Try Index.Ref {
+  // Runs its block. Answers nothing if it didn't fail, or else what it failed with, its error and
+  // cause, e.g. `let failure = Index.Try run { Index.Program commit … }`, then
+  // `failure.cause.problems`. Built in.
+  run Index.Code
+}
+
+// The program running, with every package it loaded.
+Program Index.Ref {
+  // Commits a package's text, all or nothing. If `base` is given, it must be the current text's
+  // hash. The program must boot with the new text, or the commit fails with its problems and
+  // nothing changes. Then it keeps the text, boots the program again with it, and dispatches
+  // [Index.Committed](Index.Committed) in it.
+  commit Index.Code {
+    input {
+      // The module to commit, e.g. `example/todo.kdl`.
+      module Index.String
+      // The package's new text.
+      text Index.String
+      // The hash of the text it was edited from, e.g. `sha256:…`.
+      base Index.String Index.Optional
+    }
+    output Index.String
+
+    (code)source {
+      let current = Store read module: input.module
+      let hash = current sha256
+      if: input.base exists and: hash isNot input.base then: {
+        CommitStale raise module: input.module base: input.base current: hash
+      }
+      self bootWith module: input.module text: input.text
+      Store write module: input.module text: input.text
+      let {
+        hash input.text sha256
+        now Time now
+        committed Committed new module: input.module hash: hash at: now
+      }
+      self reload type: "Index.Committed" event: committed
+      hash
+    }
+  }
+
+  // Takes in a package's text that's already kept, e.g. saved from an editor, as a commit does but
+  // without writing it. The text must boot, or it fails with its problems and nothing changes. Then
+  // it reloads, and dispatches [Index.Committed](Index.Committed). Since it never writes, a save
+  // taken in late can't land over a newer one, as [commit](Index.Program.commit) would.
+  adopt Index.Code {
+    input {
+      // The module saved, e.g. `example/todo.kdl`.
+      module Index.String
+      // The package's text, as it was saved.
+      text Index.String
+    }
+    output Index.String
+
+    (code)source {
+      self bootWith module: input.module text: input.text
+      let {
+        hash input.text sha256
+        now Time now
+        committed Committed new module: input.module hash: hash at: now
+      }
+      self reload type: "Index.Committed" event: committed
+      hash
+    }
+  }
+
+  // Boots a program with a package's text in place of its own. If it doesn't boot, it fails with
+  // its problems, e.g. `Errors.Invalid`. The host provides it, since it holds the program.
+  bootWith Index.Code {
+    input {
+      module Index.String
+      text Index.String
+    }
+  }
+
+  // Boots the program again from its store, takes its place, and dispatches an event in it, e.g.
+  // `Index.Committed`. It names the event's type, since the host gets it as data. The host provides
+  // it.
+  reload Index.Code {
+    input {
+      // The event's type, e.g. `Index.Committed`.
+      type Index.String
+      // The event, e.g. `module: "example/todo.kdl" hash: "sha256:…"`.
+      event Events.Event
+    }
+  }
+
+  // The event of a commit over HTTP, e.g. from a browser. A host serving it to anyone must check
+  // who's asking.
+  evt_http_commit Events.HTTP Index.Program.commitRequest method=POST path="/bs/commit"
+
+  // An HTTP commit. Its body is the commit's input, e.g. `{ module, text, base }`.
+  commitRequest Index.Code {
+    input Events.HTTP
+
+    (code)source {
+      let body input.body
+      self commit module: body.module text: body.text base: body.base
+    }
+  }
+
+  // The event of a request for a text's KDL tokens over HTTP, for an editor drawn outside the
+  // program, e.g. the browser app's code.
+  evt_http_tokens Events.HTTP Index.Program.tokensRequest method=POST path="/bs/tokens"
+
+  // An HTTP request for a text's KDL tokens. Its body is `{ text }`, and it answers what
+  // [Index.String.kdlTokens](Index.String.kdlTokens) answers.
+  tokensRequest Index.Code {
+    input Events.HTTP
+
+    (code)source {
+      let body input.body
+      body.text kdlTokens
+    }
+  }
+
+  // The event of a request for the program's packages' text over HTTP, for a client that runs its
+  // views' own code itself, e.g. a `<bs-view>`. Then an action that needs nothing but the view,
+  // e.g. a hover, doesn't wait on the program.
+  evt_http_packages Events.HTTP Index.Program.packagesRequest method=GET path="/bs/packages"
+
+  // An HTTP request for the program's packages. It answers its entry's module, which is the first
+  // package's, and each package's text, by module, as boot reads a program from texts.
+  packagesRequest Index.Code {
+    input Events.HTTP
+
+    (code)source {
+      // the entry's module is the first package's
+      let {
+        packages self packages
+        entry packages.first.module
+        texts Ref new
+      }
+      for: pkg in: packages {
+        let text = Store read module: pkg.module
+        Mirror put in: texts name: pkg.module value: text
+      }
+      Ref new entry: entry texts: texts
+    }
+  }
+
+  // A package's text with a node at its end, after a blank line, e.g. a new ref. Built in.
+  append Index.Code {
+    input {
+      // The package to add to, e.g. `Todo`.
+      package Index.String
+      // The node's text, e.g. `Note Index.Ref`.
+      text Index.String
+    }
+    output Index.String
+  }
+
+  // Every ref in every package, in order, or in one package. Built in.
+  refs Index.Code {
+    input {
+      // The package to list, e.g. `Todo`.
+      package Index.String Index.Optional
+    }
+    output Index.List
+  }
+
+  // Every package, each with its name and module, e.g. `Todo` and `example/todo.kdl`, and its
+  // comment, if it has one. Built in.
+  packages Index.Code {
+    output Index.List
+  }
+
+  // A package's text as the program loaded it, e.g. `Todo`'s, which its refs' and slots' lines
+  // count in. Built in.
+  text Index.Code {
+    input {
+      // The package, e.g. `Todo`.
+      package Index.String
+    }
+    output Index.String Index.Optional
+  }
+
+  // Every line in the program's packages that holds a text, e.g. `Committed`, in its code, its
+  // strings or its comments, each an [Index.Match](Index.Match). It's how you find what shows a
+  // word on a screen, e.g. a toast, from the word itself. It answers the first `limit`, 100
+  // unless given, in package order.
+  find Index.Code {
+    input {
+      // The text to find, e.g. `Committed`.
+      text Index.String
+      // `#true` for the text only as a whole name, e.g. `save` but not `saved`.
+      word Index.Boolean Index.Optional
+      // The most it answers, e.g. `50`.
+      limit Index.Number Index.Optional
+    }
+    output Index.List
+
+    (code)source {
+      let found = List new
+      if: input.text isEmpty then: { return found }
+      let limit = input.limit ifAbsent: 100
+      let word = input.word ifAbsent: #false
+      let packages = self packages
+      for: pkg in: packages {
+        let text = self text package: pkg.name
+        if: text isNothing then: { next }
+        let lines = text split: "\n"
+        let refs = self refs package: pkg.name
+        for: row at: n in: lines {
+          let holds = row has: input.text
+          if: word then: { let holds = row hasWord: input.text }
+          unless: holds then: { next }
+          // e.g. the package's own header, held by no ref
+          let holder = self holding slots: refs line: n
+          if: holder isNothing then: { next }
+          // a code slot's source is the code slot, as the browser opens it, e.g.
+          // Browser.Browser.search, not Browser.Browser.search.source
+          if: holder endsWith: ".source" then: {
+            let names = holder split: "."
+            let owned = select: each at: i in: names { i < names.length }
+            let holder = owned join: "."
+          }
+          found add: Match new path: holder module: pkg.module line: n text: row
+          if: found.length atLeast: limit then: { return found }
+        }
+      }
+      found
+    }
+  }
+
+  // The path of the innermost ref or slot holding a line of its package, among some written in
+  // order, e.g. `Browser.Browser.editor` for a line of the editor's layout. It's the first that
+  // ends on or after the line, then the same among that one's own slots, so a comment above a
+  // node is its node's. It's nothing for a line after them all.
+  holding Index.Code {
+    input {
+      // The refs or slots to look in, in the order they're written, e.g. a package's refs.
+      slots Index.List
+      // The line in their package, e.g. `1250`.
+      line Index.Number
+    }
+    output Index.String Index.Optional
+
+    (code)source {
+      for: slot in: input.slots {
+        // a value alone, e.g. port 8787, has no node of its own; its line is its owner's
+        let from = Mirror line of: slot
+        if: from isNothing then: { next }
+        let source = Mirror source of: slot
+        let rows = source split: "\n"
+        let through = from + rows.length - 1
+        if: through < input.line then: { next }
+        let path = Mirror path of: slot
+        // a comment or blank line above it, or its own first line
+        if: input.line atMost: from then: { return path }
+        // within it: its own slot that holds the line, or itself, e.g. for its closing brace
+        let outline = Mirror outline of: slot
+        let own = collect: entry in: outline { Program resolve path: entry.path }
+        let inner = self holding slots: own line: input.line
+        return inner ifAbsent: path
+      }
+      // after them all, nothing, not the loop's answer
+      return
+    }
+  }
+
+  // Every use of a ref or slot by its path, e.g. `Browser.Browser.save`, each an
+  // [Index.Match](Index.Match), so you can find what calls it. A use is a line with its whole path,
+  // e.g. a link, an include or a comment's link; a message sent to its owner, e.g. `Browser.Browser
+  // save`, or `Program refs` for `Index.Program.refs`, since Index's refs go without their package;
+  // or `self save` in its owner's own code and screens. It finds uses by what's written, so a
+  // message sent to a variable holding the owner, e.g. `browser save`, isn't one.
+  references Index.Code {
+    input {
+      // The path of the ref or slot, e.g. `Browser.Browser.save`.
+      of Index.String
+      // The most it answers, e.g. `50`. It's 100 unless given.
+      limit Index.Number Index.Optional
+    }
+    output Index.List
+
+    (code)source {
+      let path input.of
+      let limit = input.limit ifAbsent: 100
+      let names = path split: "."
+      let name = names at: names.length
+      // e.g. Browser.Browser for Browser.Browser.save, and Browser without its package, as Index's
+      // refs are written, e.g. Program for Index.Program
+      let ownerNames = select: each at: i in: names { i < names.length }
+      let owner = ownerNames join: "."
+      let shortNames = select: each at: i in: ownerNames { i > 1 }
+      let short = shortNames join: "."
+      let inIndex = ownerNames.first is "Index"
+      // its own line, which names it, isn't a use
+      let target = Program resolve path: path
+      let own = Mirror line of: target
+
+      let uses = List new
+      let hits = self find text: name word: #true limit: 5000
+      for: hit in: hits {
+        if: hit.path is path then: {
+          if: hit.line is own then: { next }
+        }
+        let used = hit.text hasWord: path
+        unless: used then: { let used = hit.text hasWord: "{owner} {name}" }
+        unless: used then: {
+          if: inIndex then: {
+            if: short isEmpty then: { let used #true }
+            else: {
+              let used = hit.text hasWord: "{short} {name}"
+              unless: used then: { let used = hit.text hasWord: "{short}.{name}" }
+            }
+          }
+        }
+        unless: used then: {
+          if: hit.path startsWith: "{owner}." then: {
+            let used = hit.text hasWord: "self {name}"
+          }
+        }
+        if: used then: { uses add: hit }
+        if: uses.length atLeast: limit then: { return uses }
+      }
+      uses
+    }
+  }
+
+  // A package's text with one property of its package node set, e.g. its `comment`, or taken off if
+  // given no value. The rest stays as it's written. Built in.
+  setHeader Index.Code {
+    input {
+      // The package to change, e.g. `Todo`.
+      package Index.String
+      // The property's name, e.g. `comment`.
+      name Index.String
+      // The property's new value, or nothing to take it off.
+      value Index.Optional
+    }
+    output Index.String
+  }
+
+  // The ref or slot at a path, or nothing if it leads to none, e.g. `Todo.Todo.remind`. Built in.
+  resolve Index.Code {
+    input {
+      path Index.String
+    }
+  }
+
+  // Every ref's own slot whose links lead to a path, in order, e.g. `Todo.Todo.evt_scheduled` for
+  // `Scheduled.Scheduled`. Built in.
+  slotsLeadingTo Index.Code {
+    input {
+      path Index.String
+    }
+    output Index.List
+  }
+
+  // The problems with the program, which fail boot. They are a link that leads to no ref or slot,
+  // or a slot in a dialect no ref declares.
+  validate Index.Code {
+    output Index.List
+
+    (code)source {
+      let {
+        problems List new
+        dialects Dialect linkedBy
+        refs self refs
+      }
+      for: ref in: refs {
+        self check slot: ref problems: problems dialects: dialects
+      }
+      problems
+    }
+  }
+
+  // Adds a slot's problems, and its own slots', to `problems`.
+  check Index.Code {
+    input {
+      // The ref or slot to check.
+      slot
+      problems Index.List
+      // The refs linking [Index.Dialect](Index.Dialect).
+      dialects Index.List
+    }
+
+    (code)source {
+      let slot input.slot
+      let path = Mirror path of: slot
+
+      // each link must lead to a ref or slot
+      let links = Mirror links of: slot
+      for: link in: links {
+        let target = Program resolve path: link
+        if: target isNothing then: {
+          let problem = Ref new error: "Errors.LinkNotFound" path: path link: link
+          input.problems add: problem
+        }
+      }
+
+      // a slot in a dialect, e.g. (code)source, must be in one a ref declares
+      let annotation = Mirror dialect of: slot
+      if: annotation exists then: {
+        let known #false
+        for: dialect in: input.dialects {
+          let declared = dialect get: "annotation"
+          if: declared is annotation then: {
+            let known #true
+            break
+          }
+        }
+        unless: known then: {
+          let problem = Ref new error: "Errors.DialectMissing" path: path annotation: annotation
+          input.problems add: problem
+        }
+      }
+
+      let children = Mirror children of: slot
+      for: child in: children {
+        Program check slot: child problems: input.problems dialects: input.dialects
+      }
+    }
+  }
+}
+
+// A kind of value, e.g. [Index.Time](Index.Time). A string, number or boolean's type is
+// [Index.String](Index.String), [Index.Number](Index.Number) or [Index.Boolean](Index.Boolean). Any
+// other type's value is a slot that links it, and holds its text.
+//
+// Values are typed, and names aren't. In a line, a value's type annotation is its type, by the
+// type's annotation or its path, e.g. `(date-time)"2026-11-16T09:00:00Z"` or `(Index.Time)"…"`.
+Type Index.Ref {
+  // The value annotation that names the type, e.g. `date-time`, taken from KDL's reserved type
+  // annotations where there's one.
+  annotation Index.String Index.Optional
+
+  // `#true` when a value is of this type: a string, number or boolean by what it is, a time or a
+  // duration a slot linking it, a list a list, and any other type's a record that links it.
+  //
+  // A slot declared with a type answers for its type, e.g. `Wavechi.Order.created_at`, declared
+  // `Sql.Timestamp`, for `Index.Time`. Setting a declared slot asks it, e.g. `let order.created_at
+  // = …`, so a value of another type fails as `Errors.TypeMismatch`. A type can answer for itself,
+  // e.g. [Index.OneOf](Index.OneOf). Built in, for speed.
+  accepts Index.Code {
+    input {
+      // The value to test, e.g. `"2026-11-16T09:00:00Z"`.
+      value Index.Optional
+    }
+    output Index.Boolean
+  }
+
+  // A value of this type made from another, e.g. `Time new: "2026-11-16T09:00:00Z"` from its text,
+  // `Number new: "17"` or `String new: 17`. It fails as `Errors.NotConvertible` if the value isn't
+  // one, e.g. `Time new: "soon"`. With no `new:`, it makes a record of the type, as
+  // [Index.Ref.new](Index.Ref.new) makes one. Built in.
+  new Index.Code {
+    input {
+      // The value to make it from, e.g. `order.placed`.
+      new Index.Optional
+    }
+  }
+}
+
+// A slot that holds one of many types, e.g. a field an API sends as a time or as text: `created_at
+// Index.OneOf { time Sql.Timestamp; text Index.String }`.
+//
+// Its options are its own slots that link a type, by any name, and its other slots stay its own,
+// e.g. a default. Reading a row, its value is the first option whose text it is, e.g. a time's, and
+// setting it accepts any option's value.
+OneOf Index.Type {
+  // `#true` when any of its options accepts a value.
+  accepts Index.Code {
+    input {
+      value Index.Optional
+    }
+    output Index.Boolean
+
+    (code)source {
+      let options = Mirror children of: self
+      for: option in: options {
+        let typed = Mirror leadsTo of: option path: "Index.Type"
+        unless: typed then: { next }
+        let accepted = option accepts value: input.value
+        if: accepted then: { return #true }
+      }
+      return #false
+    }
+  }
+}
+
+// The types whose values compare, e.g. [Index.Time](Index.Time) and
+// [Index.Duration](Index.Duration).
+Scalar Index.Ref
+
+// The types whose values are an ordered run of others, e.g. a list's items or a string's
+// characters.
+Series Index.Ref {
+  // `#true` when one of its items is an item, compared as `is` compares them, e.g. `input.hidden
+  // has: row.via`, or whether a string holds a text. Built in.
+  has Index.Code {
+    input {
+      // The item to look for.
+      item
+    }
+    output Index.Boolean
+  }
+
+  // `#true` when it has no items, e.g. `""` or an empty list. Nothing isn't empty: it's absent.
+  // Built in.
+  isEmpty Index.Code {
+    output Index.Boolean
+  }
+
+  // Its items in the other order, e.g. `files.reversed`, newest first. Built in.
+  reversed Index.Code
+
+  // Its first item, or nothing for none, e.g. `rows.first`. Built in.
+  first Index.Code
+
+  // The number of items it has, e.g. `todos.length`, or `{todos.length}` in a string. Built in.
+  length Index.Code {
+    output Index.Number
+  }
+
+}
+
+// A text value, e.g. `"Call Ana"`.
+String Index.Type Index.Series {
+  // `#true` when it starts with a prefix, e.g. `path startsWith: "Index."`. Built in.
+  startsWith Index.Code {
+    input {
+      prefix Index.String
+    }
+    output Index.Boolean
+  }
+
+  // `#true` when it ends with a suffix, e.g. `file endsWith: ".kdl"`. Built in.
+  endsWith Index.Code {
+    input {
+      suffix Index.String
+    }
+    output Index.Boolean
+  }
+
+  // The text without a prefix, e.g. `String` for `"Index.String" after: "Index."`, or itself if it
+  // doesn't start with it. Built in.
+  after Index.Code {
+    input {
+      prefix Index.String
+    }
+    output Index.String
+  }
+
+  // Its parts between a separator, e.g. `1` and `2` for `"1.2" split: "."`. Built in.
+  split Index.Code {
+    input {
+      separator Index.String
+    }
+    output Index.List
+  }
+
+  // The text without the spaces either side, e.g. `let toast` for `"    let toast "`, as a found
+  // line's shown without its indent. Built in.
+  trimmed Index.Code {
+    output Index.String
+  }
+
+  // `#true` when it holds a text as a whole name, with no letter, digit, `_` or `-` either side,
+  // e.g. `"self save" hasWord: "save"`, but not `"saved" hasWord: "save"`. Built in.
+  hasWord Index.Code {
+    input {
+      // The name to look for, e.g. `save`.
+      word Index.String
+    }
+    output Index.Boolean
+  }
+
+  // The text as a URL's query or a form's value has it, e.g. `a%20b%26c` for `"a b&c"`. Built in.
+  urlEncoded Index.Code {
+    output Index.String
+  }
+
+  // Its UTF-8 bytes in base64, e.g. `YTpi` for `"a:b"`, as HTTP's basic auth has them. Built in.
+  base64 Index.Code {
+    output Index.String
+  }
+
+  // The number it's the text of, e.g. `2` for `"2"`, or nothing. Built in.
+  toNumber Index.Code {
+    output Index.Number
+  }
+
+  // Its hash, e.g. `sha256:9f2c…`, of its text as a KDL string holds it. That means without the
+  // newlines it ends with, and with a line of only spaces made empty. Built in.
+  sha256 Index.Code {
+    output Index.String
+  }
+
+  // Its KDL tokens, for highlighting it as code alike in every editor, e.g. `from=0 to=7 kind=node`
+  // for `package`.
+  //
+  // Each has its kind, `node`, `annotation`, `property`, `path`, `bound`, `string`, `number`,
+  // `keyword`, `brace`, `operator` or `comment`, and where it is, as offsets in UTF-16 code units,
+  // as JavaScript and NSString count them. Built in.
+  kdlTokens Index.Code {
+    output Index.List
+  }
+
+  // The text as a KDL raw string over lines, each indented. It uses enough `#`s that its text can't
+  // end the string, e.g. a package's text in a failure file. Built in.
+  kdlBlock Index.Code {
+    input {
+      indent Index.String Index.Optional
+    }
+    output Index.String
+  }
+
+  // The KDL document the text is, as a list of [Kdl.Node](Kdl.Node)s. Built in.
+  parseKdl Index.Code {
+    output Index.List
+  }
+
+  // The text with each `{path}` in it read from `names`, as text, e.g. `"{todos.length} left" fill
+  // names: state`. Built in.
+  fill Index.Code {
+    input {
+      // The names it reads from.
+      names
+    }
+    output Index.String
+  }
+
+  // The value the text is the JSON of, with objects as slots and arrays as lists. Built in.
+  parseJson Index.Code
+}
+
+// A number value, e.g. `17` or `0.5`. Its arithmetic is messages, one per line, e.g. `count + 1`,
+// with no precedence: `let total = n + 1`, then `total * 2`. `/` is KDL's comment, so division is
+// `over`. `=` starts a property, so equality is `is`.
+Number Index.Type Index.Scalar {
+  // The sum of it and another, e.g. `count + 1`. Built in.
+  + Index.Code {
+    input {
+      n Index.Number
+    }
+    output Index.Number
+  }
+
+  // The difference of it less another, e.g. `count - 1`. Spaced, since `-1` is a number. Built in.
+  - Index.Code {
+    input {
+      n Index.Number
+    }
+    output Index.Number
+  }
+
+  // The product of it times another, e.g. `price * 2`. Built in.
+  * Index.Code {
+    input {
+      n Index.Number
+    }
+    output Index.Number
+  }
+
+  // It divided by another, e.g. `total over 2`, or `Errors.DivisionByZero`. Built in.
+  over Index.Code {
+    input {
+      n Index.Number
+    }
+    output Index.Number
+  }
+
+  // Its remainder divided by another, e.g. `1` for `7 % 2`, or `Errors.DivisionByZero`. Built in.
+  % Index.Code {
+    input {
+      n Index.Number
+    }
+    output Index.Number
+  }
+
+  // `#true` when it's less than another, e.g. `count < 10`. Built in.
+  < Index.Code {
+    input {
+      n Index.Number
+    }
+    output Index.Boolean
+  }
+
+  // `#true` when it's more than another, e.g. `count > 0`. Built in.
+  > Index.Code {
+    input {
+      n Index.Number
+    }
+    output Index.Boolean
+  }
+
+  // `#true` when it's no more than another, e.g. `count atMost: 10`, since KDL can't hold `<=`.
+  // Built in.
+  atMost Index.Code {
+    input {
+      n Index.Number
+    }
+    output Index.Boolean
+  }
+
+  // `#true` when it's no less than another, e.g. `count atLeast: 1`, since KDL can't hold `>=`.
+  // Built in.
+  atLeast Index.Code {
+    input {
+      n Index.Number
+    }
+    output Index.Boolean
+  }
+}
+
+// A boolean value, `#true` or `#false`.
+Boolean Index.Type annotation=boolean {
+  // The other boolean. Built in.
+  not Index.Code {
+    output Index.Boolean
+  }
+
+  // `#true` when it and another are both `#true`. The other can be a block, which runs only if it's
+  // needed, e.g. `kind in: "code" and: { i < parts.length }`. Built in.
+  and Index.Code {
+    input {
+      // A boolean, or a block that answers one.
+      other
+    }
+    output Index.Boolean
+  }
+
+  // `#true` when it or another is `#true`. The other can be a block, which runs only if it's
+  // needed. Built in.
+  or Index.Code {
+    input {
+      // A boolean, or a block that answers one.
+      other
+    }
+    output Index.Boolean
+  }
+}
+
+// The absence of a value, like Red's `none!`. It's a slot a record doesn't set, or the answer of a
+// message that answers nothing. It understands only `ifAbsent:`, `exists`, `isNothing`, `is` and
+// `isNot`, and a path through it reads nothing.
+Nothing Index.Type {
+  // The value given, or a block's answer, e.g. `input.prompt ifAbsent: { Browser.NamePrompt new }`.
+  // Built in.
+  ifAbsent Index.Code {
+    input {
+      // The value, or a block that answers it.
+      value
+    }
+  }
+
+  // `#true` when it's a value, which it isn't. Built in.
+  exists Index.Code {
+    output Index.Boolean
+  }
+
+  // `#true` when it's nothing, which it is. Built in.
+  isNothing Index.Code {
+    output Index.Boolean
+  }
+
+  // `#true` when the other is nothing too. Built in.
+  is Index.Code {
+    input {
+      // The value to compare with, e.g. `"kdl"` in `extension is "kdl"`.
+      other Index.Optional
+    }
+    output Index.Boolean
+  }
+
+  // `#true` when the other is something. Built in.
+  isNot Index.Code {
+    input {
+      // The value to compare with, e.g. `"kdl"` in `extension isNot "kdl"`.
+      other Index.Optional
+    }
+    output Index.Boolean
+  }
+}
+
+// A moment, in ISO 8601, e.g. `(date-time)"2026-11-16T09:00:00Z"`.
+Time Index.Type Index.Scalar annotation=date-time {
+  // `#true` when it's after another time, a time's text, or nothing, which every time is after.
+  // Built in.
+  isAfter Index.Code {
+    input {
+      time Index.Time Index.Optional
+    }
+    output Index.Boolean
+  }
+
+  // `#true` when it's before another time, or a time's text. Built in.
+  isBefore Index.Code {
+    input {
+      time Index.Time
+    }
+    output Index.Boolean
+  }
+
+  // The time now. Send it to the type: `Index.Time now`. Built in.
+  now Index.Code {
+    output Index.Time
+  }
+
+  // The time as text in this machine's time zone, to show, e.g. `Nov 16, 09:00:02`. Built in.
+  local Index.Code {
+    output Index.String
+  }
+
+  // The time a duration after it, e.g. `due + (duration)"PT1H"`. Built in.
+  + Index.Code {
+    input {
+      by Index.Duration
+    }
+    output Index.Time
+  }
+}
+
+// A length of time, in ISO 8601, e.g. `(duration)"PT1H"` for an hour, or `(duration)"P1DT12H"` for
+// a day and a half.
+Duration Index.Type Index.Scalar annotation=duration
+
+// The marker that lets a slot that links it be left out. Without it, a code slot's input slots are
+// required.
+Optional Index.Ref
+
+// A list of items. Its items are slots numbered from `"1"`, never a list value, and its `item` slot
+// gives their type.
+List Index.Type Index.Series {
+  // The items' type, e.g. `Todo.Todo`.
+  item Index.Ref
+
+  // Makes a list of items. They're the values after `of:`, or a block's lines, an item each, e.g.
+  // `List of: "ref" "slot"`, or `List of: { … }`. One value alone makes a list of it, unless it's a
+  // list, which the message answers as it is.
+  of Index.Code {
+    input {
+      // A value, more than one a list, or a block's lines as a list.
+      items
+    }
+    output Index.List
+
+    (code)source {
+      // more than one value, or a block's lines, are a list already
+      let listed = Mirror leadsTo of: input.items path: "Index.List"
+      if: listed then: { return input.items }
+      let list = List new
+      list add: input.items
+    }
+  }
+
+  // An item by its place, from 1, e.g. `children at: 2`, or nothing. Built in.
+  at Index.Code {
+    input {
+      index Index.Number
+    }
+  }
+
+  // Its items as text, between a separator, e.g. `parts join: "."`, which is `"1.2"` for 1 and 2.
+  // Built in.
+  join Index.Code {
+    input {
+      separator Index.String Index.Optional
+    }
+    output Index.String
+  }
+
+  // Adds an item to its end, and answers it, e.g. `problems add: problem`. Built in.
+  add Index.Code {
+    input {
+      // The item to add.
+      item
+    }
+    output Index.List
+  }
+
+  // Its items added up, or each item's slot by a name, e.g. `lines sum: "total"`. Built in.
+  sum Index.Code {
+    input {
+      // The slot to add up, e.g. `total`.
+      slot Index.String Index.Optional
+    }
+    output Index.Number
+  }
+}
+
+// A sub-language read from a node's children, named by its type annotation, e.g. `(code)` or
+// `(ui)`. The children use KDL's syntax, but the dialect gives their order and meaning, the way a
+// Rebol dialect reads a block.
+//
+// `(code)` reads each line as a message send, and `(ui)` reads each node as a part of a layout.
+// Dialects nest. A node with an annotation is read by that dialect wherever it is, in any dialect,
+// e.g. `(code)on-tap` in a `(ui)` layout, or `(ui)row` in a `(code)` source that builds part of a
+// view. A dialect may also read some of its own nodes in another by default, e.g. the ui dialect
+// reads its `on-…` nodes as code, the way Rebol's VID runs a button's action block with DO.
+Dialect Index.Ref {
+  // The type annotation that names the dialect, e.g. `code` for `(code)`.
+  annotation Index.String
+}
+
+// The default dialect, for a package file and any node without an annotation. A node is a ref or
+// slot. Its values are its links in order, its properties are its value slots (never a list), and
+// its children are its slots.
+//
+// Its comment is the KDL comment just above it, `//` lines or a block comment, with no blank line
+// between, read as markdown: lines that wrap are joined, and a blank `//` line starts a paragraph.
+// A comment set apart by a blank line, e.g. a section's, is no node's. A slashdash, `/-`, comments
+// out code. A file's first node, `package`, names the package and the packages it links.
+IndexDialect Index.Dialect annotation=index
+
+// Smalltalk's message syntax, on KDL's lines, run in order. Each word means what it does by how
+// it's written and where.
+//
+// `let todo = …` keeps a value as `todo`, and the `=` is optional. `let { … }` keeps a variable per
+// line. `let order.created_at = …` sets a slot of the record a variable holds: the variable gets a
+// copy with the slot changed, so what else holds the record stays as it was. A slot its ref
+// declares with a type takes only that type's values, as the type's `accepts` says, or fails as
+// `Errors.TypeMismatch`, so a value of another type is converted first, e.g. `Time new:
+// order.placed`. `#null` clears it. `if:` and `unless:` take a boolean, and nothing counts as
+// false, e.g. `unless: order.created_at then: { … }`. `not:` answers the other boolean, written
+// first as it's read, e.g. `let waiting = not: ready`.
+//
+// A bare word where a value goes, first or after a keyword or an operator, is a variable. A path
+// through it reaches data and code slots alike, e.g. `order.items.first.sku`. A capitalized word is
+// a ref, whose short name is found in its own package, then in Index, e.g. `List`. `self` is what
+// the code was sent to. A bare word after a value is a message, e.g. `todo open`. A keyword like
+// `title:` is an input, and the first one names the message, e.g. `parts at: 1`. At the start of a
+// line, it's instead a message to the code, e.g. `if:` or `for:`. `done=#true` is a setter that
+// sets its slot.
+//
+// The operators `+ - * % < > is isNot over` go between values, and bind tighter than a keyword's
+// value. A quoted word is a string, `{x}` fills `x` in, and a value's annotation is its type, e.g.
+// `(date-time)"…"`. A keyword a message doesn't declare is sent to the value before it, so messages
+// nest without parentheses, e.g. `if: file endsWith: ".kdl" then: { … }`. A line that starts with a
+// keyword the code doesn't answer goes on with the line above, e.g. `else:` or `to:`. After a `;`,
+// a message is a cascade, sent to the same receiver.
+//
+// A block is the value of the keyword before it, e.g. `then: { … }`. It's also the block of a
+// message that takes one after its values, e.g. `for:`. Otherwise it gives the slots of what the
+// line answers, e.g. `Ref new { name row.name }`, as JSON in KDL writes an object's. `return`
+// answers early. `next` and `break` leave a loop's block. Otherwise the last line's answer is the
+// answer. A screen's handler reads its state as one record, `state`, and `let state = …` sets each
+// of its names that the answer has.
+//
+// The syntax is the rules below, which boot checks every code source against. Reading a line's
+// words, and running it, is native.
+CodeDialect Index.Dialect annotation=code {
+  // The rules for what a line of code is. Boot checks each `(code)` source against them, so a line
+  // that isn't one fails boot at its line. A line is any KDL node, its words read as it runs, and a
+  // block's lines are lines too.
+  syntax Index.Code {
+    input {
+      // The code source to check, e.g. `Todo.Todo.toggle.source`.
+      nodes
+    }
+
+    (parse)source {
+      rule line {
+        one-of {
+          // a line with a block, e.g. if: … then: { … }, its block's lines lines too
+          skip ... {
+            into {
+              any {
+                use line
+              }
+            }
+          }
+          skip ...
+        }
+      }
+
+      any {
+        use line
+      }
+    }
+  }
+}
+
+// A slot that links `Code` is code. Its source's dialect runs it on the ref it's sent to, with its
+// input, and answers its output. Code with no source is a built-in, or the host's. A line that
+// starts with a keyword, like `if:` or `for:`, is a message to the code that's running.
+Code Index.Ref {
+  // Runs `then:`'s block if a condition is `#true`, or else `else:`'s. Answers the block's answer,
+  // e.g. `if: todo.done then: { next }`, with `else:` on a line of its own below it. Built in.
+  if Index.Code {
+    input {
+      // The condition.
+      if Index.Boolean
+      // A block, run if it's `#true`.
+      then Index.Optional
+      // A block, run if it's `#false`.
+      else Index.Optional
+    }
+  }
+
+  // Runs `then:`'s block if a condition's `#false`, or else `else:`'s. Built in.
+  unless Index.Code {
+    input {
+      // The condition.
+      unless Index.Boolean
+      // A block, run if it's `#false`.
+      then Index.Optional
+      // A block, run if it's `#true`.
+      else Index.Optional
+    }
+  }
+
+  // Runs its block once per item of a list or a string, in order. It puts the item in a variable,
+  // and its place, from 1, in another, e.g. `for: part at: i in: parts { … }`. `next` goes on to
+  // the next item, and `break` stops. Answers the series. Built in.
+  for Index.Code {
+    input {
+      // The name of the item's variable, e.g. `part`.
+      for Index.String
+      // The name of its place's variable, e.g. `i`.
+      at Index.String Index.Optional
+      // The list or string.
+      in
+    }
+  }
+
+  // Runs its block once per item, as `for:` does. Answers a list of each block's answer, except for
+  // an item that goes on with `next`, e.g. `collect: row in: rows { … }`. Built in.
+  collect Index.Code {
+    input {
+      // The name of the item's variable.
+      collect Index.String
+      at Index.String Index.Optional
+      // The list or string.
+      in
+    }
+    output Index.List
+  }
+
+  // Runs its block once per item, as `for:` does. Answers a list of the items its block answers
+  // `#true` for, e.g. `select: item in: order.items { item.qty > 0 }`. Built in.
+  select Index.Code {
+    input {
+      // The name of the item's variable.
+      select Index.String
+      at Index.String Index.Optional
+      // The list or string.
+      in
+    }
+    output Index.List
+  }
+
+  // Runs its block. If it fails, runs `catch:`'s block instead, with its error, an
+  // [Index.Error](Index.Error), in the variable `catch:` names, e.g. `try: { … }`, then `catch:
+  // error { next }` on a line of its own below it. Answers the answer of the block that ran. Built
+  // in.
+  try Index.Code {
+    input {
+      // A block.
+      try
+      // The name of the error's variable, e.g. `error`, with the block run if it fails.
+      catch Index.String Index.Optional
+    }
+  }
+
+  // Runs it on a ref, with an input, as sending it would, e.g. `code call on: ref input: event`.
+  // Built in.
+  call Index.Code {
+    input {
+      // The ref or record it runs on, its `self`.
+      on
+      // The input to run it with.
+      input Index.Optional
+    }
+  }
+
+  // The code, a node in a dialect that runs, e.g. `(code)source { … }` for
+  // [Index.CodeDialect](Index.CodeDialect).
+  source
+  // The input's type: its slots, and what it links, e.g. `id Index.Number`. Left out, it takes
+  // none.
+  input
+  // The output's type, e.g. `Todo.Todo`. Left out, it answers anything.
+  output
+}

@@ -1,0 +1,79 @@
+{
+  "$comment": "KDL as web/parts.js's kdl highlights it: node names, type annotations, property names, paths, bound values, strings, numbers, keywords and comments",
+  "scopeName": "source.kdl",
+  "name": "KDL",
+  "patterns": [{ "include": "#all" }],
+  "repository": {
+    "all": {
+      "patterns": [
+        { "include": "#comments" },
+        { "include": "#node" },
+        { "include": "#strings" },
+        { "include": "#annotation" },
+        { "include": "#keywords" },
+        { "include": "#property" },
+        { "include": "#numbers" },
+        { "include": "#words" },
+        { "match": "[{};]", "name": "punctuation.section.braces.kdl" },
+        { "match": "\\\\", "name": "punctuation.separator.continuation.kdl" }
+      ]
+    },
+    "comments": {
+      "patterns": [
+        { "match": "//.*$", "name": "comment.line.double-slash.kdl" },
+        { "match": "/-", "name": "comment.slashdash.kdl" },
+        { "include": "#block" }
+      ]
+    },
+    "block": {
+      "begin": "/\\*",
+      "end": "\\*/",
+      "name": "comment.block.kdl",
+      "patterns": [{ "include": "#block" }]
+    },
+    "node": {
+      "comment": "a node's name: first on its line, or after { or ;, and not a property's",
+      "match": "(?:^|(?<=[{;]))\\s*(\\([^)]*\\))?([^\\s(){}\\[\\]\\\\/\";=#0-9][^\\s(){}\\[\\]\\\\/\";=#]*)(?=[\\s{};]|$)",
+      "captures": {
+        "1": { "name": "storage.type.annotation.kdl" },
+        "2": { "name": "entity.name.tag.kdl" }
+      }
+    },
+    "strings": {
+      "patterns": [
+        { "begin": "\"\"\"", "end": "\"\"\"", "name": "string.quoted.triple.kdl" },
+        { "begin": "(#+)\"", "end": "\"\\1", "name": "string.quoted.raw.kdl" },
+        {
+          "begin": "\"",
+          "end": "\"",
+          "name": "string.quoted.double.kdl",
+          "patterns": [{ "match": "\\\\.", "name": "constant.character.escape.kdl" }]
+        }
+      ]
+    },
+    "annotation": { "match": "\\([^)]*\\)", "name": "storage.type.annotation.kdl" },
+    "keywords": {
+      "match": "#(?:true|false|null|inf|-inf|nan)\\b",
+      "name": "constant.language.kdl"
+    },
+    "property": {
+      "comment": "a property's name and =, and a bare value after it as a string",
+      "match": "([^\\s(){}\\[\\]\\\\/\";=#]+)(=)(?:([^\\s(){}\\[\\]\\\\/\";=#$0-9+-][^\\s(){}\\[\\]\\\\/\";=#]*))?",
+      "captures": {
+        "1": { "name": "entity.other.attribute-name.kdl" },
+        "2": { "name": "keyword.operator.assignment.kdl" },
+        "3": { "name": "string.unquoted.kdl" }
+      }
+    },
+    "numbers": {
+      "match": "(?<![\\w.$-])[+-]?(?:0x[0-9a-fA-F_]+|0o[0-7_]+|0b[01_]+|\\d[\\d_]*(?:\\.\\d[\\d_]*)?(?:[eE][+-]?\\d+)?)(?![\\w.])",
+      "name": "constant.numeric.kdl"
+    },
+    "words": {
+      "patterns": [
+        { "match": "\\$[^\\s(){}\\[\\]\\\\/\";=#]+", "name": "variable.other.bound.kdl" },
+        { "match": "\\b[A-Z][^\\s(){}\\[\\]\\\\/\";=#]*", "name": "entity.name.type.path.kdl" }
+      ]
+    }
+  }
+}

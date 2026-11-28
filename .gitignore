@@ -1,0 +1,8 @@
+node_modules
+.backstep/
+.build/
+launcher/macos/build/
+# written by npm run bundle
+swift/Sources/Backstep/Resources/
+web/runtime.js
+.DS_Store

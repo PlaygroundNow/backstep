@@ -1,0 +1,4123 @@
+// The browser, a screen for browsing and editing the program it runs in, like Smalltalk's System
+// Browser, in Miller columns. The first column holds the packages, each opening to its refs. Then
+// come a ref's slots, then the text of what's selected, which commits live.
+//
+// It's a screen like any other, so it can browse and edit itself. Its main parts are:
+//
+// - [Browser](Browser.Browser), the screen, and its [view](Browser.Browser.view).
+// - [Shown](Browser.Shown), what it shows at a path, and [Selection](Browser.Selection), what's
+// selected there.
+// - [Edit](Browser.Edit), the changes it commits to a package's text.
+// - [Theme](Browser.Theme), its look.
+package Browser "@indexes/core/index" "@indexes/core/ui" "@indexes/core/errors"
+
+// The path the browser has selected, with its text, comment and links.
+Selection Index.Ref {
+  // The path selected, e.g. `Todo.Todo.toggle`, `Todo.Todo`, or `Todo`.
+  path Index.String
+  // The package the path is in, e.g. `Todo`.
+  package Index.String
+  // The module of its package, e.g. `example/todo.kdl`.
+  module Index.String
+  // The hash of its package's text when it was selected, which a commit is checked against.
+  base Index.String
+  // The text of what's selected. For a code slot or screen it's the body, the lines inside its
+  // braces. For a slot or ref it's the node, and for a package it's the whole text.
+  text Index.String
+  // `#true` when its text is a body. A commit replaces its body, not its whole node.
+  body Index.Boolean
+  // `#true` when its whole node's text was asked for, though it has a body.
+  whole Index.Boolean
+  // The line of its text that's what was asked for, highlighted with the cursor on it, e.g. `1` for
+  // `blue default=0` at `Wavechi.Order.blue.default`, a property in its slot's text. It's `0` for
+  // none.
+  focus Index.Number
+  // The cursor's column on `focus`, e.g. at the end of `default=0`. It's `0` for none.
+  focusColumn Index.Number
+  // The line its text starts on in its package's, e.g. `70` for `Todo.Todo.toggle`, or `1` for a
+  // package.
+  line Index.Number
+  // Its comment.
+  comment Index.String Index.Optional
+  // Its ref's slots, each with its name, path, links and value, and whether it's the one selected.
+  slots Index.List
+  // The paths it links.
+  links Index.List
+}
+
+// The browser, as v2's editor. Open it at `/ui/Browser.Browser.view`, or at a path, e.g.
+// `?path=Todo.Todo.toggle`, as an option-click on a part does.
+//
+// It shows the packages in a tree, then Miller columns: the ref picked, and each slot picked in it.
+// A column lists its own slots first, then those it inherits, each by its kind's icon, with its
+// links in a well at its foot. After the columns come code's text to edit, a value, or what's
+// picked's comment and what links it. Its state is where it is, so a redraw after a commit, its own
+// or an editor's, keeps it.
+Browser Index.Ref {
+  view UI.View theme=Browser.Theme {
+    state {
+      path Index.String default=""
+      line Index.Number default=0
+      through Index.Number default=0
+      // The cursor's column on `line`, e.g. at the end of a property double-clicked. It's `0` by
+      // default.
+      column Index.Number default=0
+      open Index.List
+      hidden Index.List
+      shown Browser.Shown
+      selection Browser.Selection
+      text Index.String default=""
+      draft Index.String default=""
+      comment Index.String default=""
+      prompt Browser.NamePrompt
+      name Index.String default=""
+      // The removal asked about first, for the sheet, or nothing.
+      confirm Index.Ref Index.Optional
+      effects Index.List
+      back Index.List
+      forward Index.List
+      // `#true` while the search sheet is open.
+      searching Index.Boolean default=#false
+      query Index.String default=""
+      found Index.List
+      matches Index.List
+      status Index.String default=""
+      problems Index.List
+      // The failure file being debugged, which the debugger's other state follows: the step it's
+      // stopped before, what's there, and the run stopped, or nothing while browsing.
+      debug Index.String default=""
+      step Index.Number default=0
+      run Browser.Stop
+      // `#true` while the comment is edited as text, in place of the guide it's shown as.
+      commenting Index.Boolean default=#false
+      // The values set by hand in the debugged run, each a [Run.Set](Run.Set), and the variable
+      // being set, by its name, or empty, with its KDL as it's typed.
+      sets Index.List
+      setting Index.String default=""
+      setText Index.String default=""
+      // The tree of what the frame shown holds, with its rows shown, and the paths opened in it,
+      // e.g. `orders` and `orders.1`, and the line the run's stopped before, an arrow at it.
+      tree Index.List
+      expanded Index.List
+      pointer Index.Number default=0
+      // The theme switcher, `#true` while it's open, and what it shows: the browser's theme with the
+      // viewer's [UI.Preferences](UI.Preferences) over it, which are `Sky` or `Midnight`, light or
+      // dark, and the text's size.
+      theming Index.Boolean default=#false
+      appearance Index.String default=""
+      textSize Index.Number default=100
+      sky Index.Boolean default=#false
+      midnight Index.Boolean default=#false
+      // The palette's color the code's highlighted line takes, e.g. `failed`, at a failure.
+      mark Index.String default=""
+      // The slot being added, opened to add a slot, e.g. by a failure's Add `local` to
+      // `Index.String`: its kind, e.g. `code`, with its name in `name`.
+      adding Index.String default=""
+    }
+
+    (ui)layout {
+      // opened at a path, e.g. by an option-click on a part, shows it, its package open
+      on-load {
+        let theming #false
+        let state = self looks
+        // Ref links are hidden by default; a list state with no default starts as nothing
+        let hidden = List new
+        hidden add: "Index.Ref"
+        // opened at no path: the first package, the program's own, e.g. Todo
+        if: path.isEmpty then: {
+          let packages = Program packages
+          let path packages.first.name
+        }
+        unless: path.isEmpty then: {
+          let selection = self select path: path whole: selection.whole
+          let text selection.text
+          let open = self opening open: open package: selection.package
+
+          // the lines it was opened at in its package, e.g. 42 to 50 for a part clicked,
+          // as lines of the text shown, so the part's lines are highlighted
+          let {
+            lineInPackage "{line}" toNumber
+            throughInPackage "{through}" toNumber
+            through 0
+          }
+          if: lineInPackage > 0 then: {
+            let line = lineInPackage - selection.line + 1
+          }
+          if: throughInPackage > 0 then: {
+            let through = throughInPackage - selection.line + 1
+          }
+        }
+        // opened to add a slot, e.g. code named local, by a failure's button: its name asked
+        // for, filled in
+        unless: adding.isEmpty then: {
+          let prompt = self promptFor: adding in: path
+        }
+        let shown = self show
+          path: path
+          open: open
+          hidden: hidden
+          prompt: prompt
+          back: back
+          forward: forward
+          whole: selection.whole
+        let drafts = self drafts shown: shown
+        let draft drafts.draft
+        let comment drafts.comment
+
+        // opened to debug a failure, e.g. by its Debug: stopped at its first line
+        let run #null
+        let commenting #false
+        unless: debug.isEmpty then: {
+          let state = self debugTo: state step: step
+        }
+      }
+
+      // after a commit, what's shown worked out again from the program as it is now
+      on-redraw {
+        unless: path.isEmpty then: {
+          let selection = self select path: path whole: selection.whole
+          // what's typed is kept, but nothing typed is filled in, e.g. a slot just made
+          if: text.isEmpty then: {
+            let text selection.text
+          }
+        }
+        let shown = self show
+          path: path
+          open: open
+          hidden: hidden
+          prompt: prompt
+          back: back
+          forward: forward
+          whole: selection.whole
+        let drafts = self drafts shown: shown
+        let draft drafts.draft
+        let comment drafts.comment
+
+        // debugging, the failure run again against the program as it is now, e.g. with a fix,
+        // at where it fails now, or its end: the step it was at may be another line now
+        unless: debug.isEmpty then: {
+          let state = self debugTo: state step: 0
+        }
+      }
+
+      include "Browser.Browser.keys"
+      include "Browser.Browser.toolbar"
+
+      columns {
+        // debugging: the run's frames, and what the one it's stopped in holds, beside its code
+        if: run exists then: {
+          include "Browser.Browser.stack"
+          include "Browser.Browser.variables"
+        }
+        // browsing: the packages, the ref picked, and each slot picked in it
+        else: {
+          include "Browser.Browser.packages"
+          for: column in: shown.columns {
+            include "Browser.Browser.column"
+          }
+        }
+
+        // then code's text, a value, or what's picked's comment and what links it
+        if: shown.editor exists then: {
+          include "Browser.Browser.editor" editor=shown.editor
+        }
+        if: shown.value exists then: {
+          include "Browser.Browser.value" value=shown.value
+        }
+        if: shown.about exists then: {
+          include "Browser.Browser.about" about=shown.about
+        }
+      }
+
+      include "Browser.Browser.finder"
+      include "Browser.Browser.confirm"
+    }
+  }
+
+  // The browser's keys, v2's: back and forward, moving through the columns, a new slot, removing,
+  // linking, a new window, and searching.
+  (ui)keys {
+    keys {
+      key "mod+[" {
+        on-press {
+          let moved = self previous back: back forward: forward path: path
+          if: moved.path exists then: {
+            let state = self go state: state
+              to: moved.path
+              back: moved.back
+              forward: moved.forward
+          }
+        }
+      }
+      key "mod+]" {
+        on-press {
+          let moved = self following back: back forward: forward path: path
+          if: moved.path exists then: {
+            let state = self go state: state
+              to: moved.path
+              back: moved.back
+              forward: moved.forward
+          }
+        }
+      }
+      key "up" {
+        on-press {
+          let to = self step shown: shown path: path by: -1
+          unless: to.isEmpty then: {
+            if: modifiers is "command" then: {
+              let effects = self windowing path: to
+              return
+            }
+            let state = self go state: state to: to
+          }
+        }
+      }
+      key "down" {
+        on-press {
+          let to = self step shown: shown path: path by: 1
+          unless: to.isEmpty then: {
+            if: modifiers is "command" then: {
+              let effects = self windowing path: to
+              return
+            }
+            let state = self go state: state to: to
+          }
+        }
+      }
+      key "right" {
+        on-press {
+          let to = self into shown: shown path: path
+          unless: to.isEmpty then: {
+            if: modifiers is "command" then: {
+              let effects = self windowing path: to
+              return
+            }
+            let state = self go state: state to: to
+          }
+        }
+      }
+      key "left" {
+        on-press {
+          let to = self out path: path
+          unless: to.isEmpty then: {
+            if: modifiers is "command" then: {
+              let effects = self windowing path: to
+              return
+            }
+            let state = self go state: state to: to
+          }
+        }
+      }
+      key "enter" {
+        on-press {
+          let target shown.target
+          unless: target.isEmpty then: {
+            let prompt = self promptFor: "slot" in: target
+            let name ""
+            let shown = self show
+              path: path
+              open: open
+              hidden: hidden
+              prompt: prompt
+              back: back
+              forward: forward
+          }
+        }
+      }
+      key "mod+k" {
+        on-press {
+          let target shown.linkTo
+          unless: target.isEmpty then: {
+            let prompt = self promptFor: "link" in: target
+            let name ""
+            let matches = List new
+            let shown = self show
+              path: path
+              open: open
+              hidden: hidden
+              prompt: prompt
+              back: back
+              forward: forward
+          }
+        }
+      }
+      key "delete" {
+        on-press {
+          let confirm = self removing shown: shown path: path
+        }
+      }
+      key "mod+n" {
+        on-press {
+          let effects = self windowing path: path
+        }
+      }
+      key "mod+i" {
+        on-press {
+          let searching #true
+          let query ""
+          let found = List new
+        }
+      }
+    }
+  }
+
+  // The browser's toolbar, with back and forward, where it is, and adding, removing and searching.
+  (ui)toolbar {
+    // tall, as a browser's, unlike the compact toolbars of its other windows, e.g. a preview's
+    toolbar large=#true {
+      // debugging a failure: stepping through its run, in place of the browser's tools
+      if: run exists then: {
+        title run.title detail=run.detail icon="code"
+        // stepping back and forward a line, beside the debugger's other buttons
+        button "" icon="back" tooltip="Step Back" enabled=run.canBack {
+          on-tap {
+            let state = self debugTo: state step: run.previous
+          }
+        }
+        button "" icon="forward" tooltip="Step Forward, into what it calls" enabled=run.canForward {
+          on-tap {
+            let state = self debugTo: state step: run.next
+          }
+        }
+        button "" icon="stepOver" tooltip="Step Over" enabled=run.canOver {
+          on-tap {
+            let state = self debugTo: state step: run.overStep
+          }
+        }
+        button "" icon="stepOut" tooltip="Step Out" enabled=run.canOut {
+          on-tap {
+            let state = self debugTo: state step: run.outStep
+          }
+        }
+        button "" icon="failure" tooltip="Go to Failure" {
+          on-tap {
+            let state = self debugTo: state step: run.failed
+          }
+        }
+        // the line it's stopped before left unrun, e.g. the one that fails, so the run goes on
+        button "" icon="skip" tooltip="Skip Line: leave it unrun, so the run goes on past it" {
+          on-tap {
+            let state = self skipping: state
+          }
+        }
+        // with values set by hand, the run to its end, doing what it asks, e.g. the window an
+        // action opens once its broken name is set
+        button "" icon="run" tooltip="Run to End, with the values set, doing what it asks, e.g. opening a window" {
+          on-tap {
+            let state = self debugTo: state step: run.failed
+            let effects = self finishing file: debug sets: sets
+          }
+        }
+        button "" icon="stop" tooltip="Stop Debugging" {
+          on-tap {
+            let state = self go: state to: path
+            let debug ""
+            let pointer 0
+            let sets = List new
+            let setting ""
+            let mark ""
+            let run #null
+          }
+        }
+      }
+      // browsing: its own tools
+      else: {
+        button "" icon="switcher" tooltip="Change connection" {
+          on-tap {
+            let effects = self openProjectSwitcher
+          }
+        }
+        button "" icon="back" tooltip="Back" enabled=shown.canBack {
+          on-tap {
+            let moved = self previous back: back forward: forward path: path
+            if: moved.path exists then: {
+              let state = self go state: state
+                to: moved.path
+                back: moved.back
+                forward: moved.forward
+            }
+          }
+        }
+        button "" icon="forward" tooltip="Forward" enabled=shown.canForward {
+          on-tap {
+            let moved = self following back: back forward: forward path: path
+            if: moved.path exists then: {
+              let state = self go state: state
+                to: moved.path
+                back: moved.back
+                forward: moved.forward
+            }
+          }
+        }
+        title shown.title detail=shown.detail icon=shown.icon
+        // a package picked: a ref to add to it
+        if: shown.refAdd exists then: {
+          button "" icon="ref" tooltip="Add ref" {
+            on-tap {
+              let prompt = self promptFor: "ref" in: shown.refAdd
+              let name ""
+              let shown = self show
+                path: path
+                open: open
+                hidden: hidden
+                prompt: prompt
+                back: back
+                forward: forward
+            }
+          }
+        }
+        // a ref or slot picked: a slot or link to add to the deepest column that can change
+        if: shown.slotAdd exists then: {
+          button "" icon="slot" tooltip="Add slot" {
+            on-tap {
+              let prompt = self promptFor: "slot" in: shown.slotAdd
+              let name ""
+              let shown = self show
+                path: path
+                open: open
+                hidden: hidden
+                prompt: prompt
+                back: back
+                forward: forward
+            }
+          }
+          button "" icon="view" tooltip="Add view" {
+            on-tap {
+              let prompt = self promptFor: "ui" in: shown.slotAdd
+              let name ""
+              let shown = self show
+                path: path
+                open: open
+                hidden: hidden
+                prompt: prompt
+                back: back
+                forward: forward
+            }
+          }
+          button "" icon="event" tooltip="Add event slot" {
+            on-tap {
+              let prompt = self promptFor: "event" in: shown.slotAdd
+              let name "evt_"
+              let shown = self show
+                path: path
+                open: open
+                hidden: hidden
+                prompt: prompt
+                back: back
+                forward: forward
+            }
+          }
+          button "" icon="code" tooltip="Add script slot" {
+            on-tap {
+              let prompt = self promptFor: "code" in: shown.slotAdd
+              let name ""
+              let shown = self show
+                path: path
+                open: open
+                hidden: hidden
+                prompt: prompt
+                back: back
+                forward: forward
+            }
+          }
+          button "" icon="value" tooltip="Add value slot" {
+            on-tap {
+              let prompt = self promptFor: "value" in: shown.slotAdd
+              let name ""
+              let shown = self show
+                path: path
+                open: open
+                hidden: hidden
+                prompt: prompt
+                back: back
+                forward: forward
+            }
+          }
+          button "" icon="link" tooltip="Link a reference" {
+            on-tap {
+              let prompt = self promptFor: "link" in: shown.linkTo
+              let name ""
+              let matches = List new
+              let shown = self show
+                path: path
+                open: open
+                hidden: hidden
+                prompt: prompt
+                back: back
+                forward: forward
+            }
+          }
+        }
+        button "" icon="trash" tooltip="Remove" enabled=shown.canRemove {
+          on-tap {
+            let confirm = self removing shown: shown path: path
+          }
+        }
+        button "" icon="search" tooltip="Search" {
+          on-tap {
+            let searching #true
+            let query ""
+            let found = List new
+          }
+        }
+        include "Browser.Browser.theming"
+      }
+    }
+  }
+
+  // The theme switcher, at the toolbar's end. It offers `Sky` or `Midnight`, and the text's size,
+  // which are the viewer's [UI.Preferences](UI.Preferences), kept by the host across windows and
+  // launches.
+  (ui)theming {
+    button "" icon="appearance" tooltip="Appearance and text size" {
+      on-tap {
+        let theming = not: theming
+      }
+      if: theming then: {
+        popover width=240 {
+          on-dismiss {
+            let theming #false
+          }
+          text "Appearance" style="detail"
+          row gap=6 {
+            button "Sky" style="tree" selected=sky {
+              on-tap {
+                let state = self prefer name: "appearance" value: "light"
+              }
+            }
+            button "Midnight" style="tree" selected=midnight {
+              on-tap {
+                let state = self prefer name: "appearance" value: "dark"
+              }
+            }
+          }
+          text "Text size" style="detail"
+          row gap=6 {
+            button "" icon="smaller" tooltip="Smaller" {
+              on-tap {
+                // no smaller than half
+                let size = textSize - 10
+                unless: size < 50 then: {
+                  let state = self prefer name: "textSize" value: size
+                }
+              }
+            }
+            text "{textSize}%"
+            button "" icon="larger" tooltip="Larger" {
+              on-tap {
+                // no larger than double
+                let size = textSize + 10
+                unless: size > 200 then: {
+                  let state = self prefer name: "textSize" value: size
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // The packages, each opening to its refs, and a new ref's name beside them while one's being
+  // named.
+  (ui)packages {
+    // the packages, each opening to its refs
+    pane key="tree" width=180 style="card" {
+      list gap=0 {
+        for: row in: shown.tree {
+          entry row.name icon=row.icon detail=row.detail disclosure=row.disclosure selected=row.selected inset=row.inset style=row.style {
+            menu {
+              item "Copy path" {
+                on-choose {
+                  let effects = self copying text: row.path
+                }
+              }
+              // its uses, in the search sheet, e.g. what calls a code slot
+              item "Find references" {
+                on-choose {
+                  let query row.path
+                  let found = self referencing path: row.path
+                  let searching #true
+                }
+              }
+              if: row.packaged then: {
+                divider
+                item "New reference" {
+                  on-choose {
+                    let prompt = self promptFor: "ref" in: row.path
+                    let name ""
+                    let shown = self show
+                      path: path
+                      open: open
+                      hidden: hidden
+                      prompt: prompt
+                      back: back
+                      forward: forward
+                  }
+                }
+                item "New event reference" {
+                  on-choose {
+                    let prompt = self promptFor: "eventRef" in: row.path
+                    let name ""
+                    let shown = self show
+                      path: path
+                      open: open
+                      hidden: hidden
+                      prompt: prompt
+                      back: back
+                      forward: forward
+                  }
+                }
+              }
+              if: row.reffed then: {
+                divider
+                item "Delete {row.name}" {
+                  on-choose {
+                    let confirm = self confirming path: row.path
+                      kind: "ref"
+                      name: row.name
+                      then: row.package
+                  }
+                }
+              }
+            }
+            on-tap {
+              if: modifiers is "command" then: {
+                let effects = self windowing path: row.path
+                return
+              }
+              if: row.toggles then: {
+                let open = self toggle open: open package: row.package
+              }
+              let state = self go state: state to: row.path toggled: row.toggles
+            }
+            // its source text, a package's or a ref's, to edit as text
+            on-double-tap {
+              let state = self go state: state to: row.path whole: #true
+            }
+          }
+        }
+      }
+    }
+
+    // a new ref's name, beside the tree, while one's being named
+    if: shown.refPrompt exists then: {
+      pane key="prompt" width=240 style="card" {
+        text prompt.placeholder style="faint"
+        field name placeholder=prompt.placeholder focused=#true {
+          on-submit {
+            try: {
+              self make prompt: prompt name: name
+            }
+            catch: error {
+              let status error.message
+              let problems = self problems of: error
+              let shown = self show
+                path: path
+                open: open
+                hidden: hidden
+                prompt: prompt
+                back: back
+                forward: forward
+              return
+            }
+            // at what it made, its text loaded by the redraw the commit brings, since this run
+            // still sees the program as it was, without it
+            let made = self after prompt: prompt name: name path: path
+            let state = self go state: state to: made
+            let text ""
+          }
+          on-cancel {
+            let prompt = self promptFor: "" in: ""
+            let shown = self show
+              path: path
+              open: open
+              hidden: hidden
+              prompt: prompt
+              back: back
+              forward: forward
+          }
+        }
+        text status style="faint"
+        list {
+          for: problem in: problems {
+            text problem.text style="faint"
+          }
+        }
+      }
+    }
+  }
+
+  // A column, for `column`, one of [Browser.Shown](Browser.Shown)'s columns: the ref picked, or a
+  // slot picked in it, its rows, and the links in its well.
+  (ui)column {
+    // a column with a row picked slides over the one before it, stacking them, so what's picked,
+    // e.g. code, has the room. A row picked in a covered column goes back to it, its path cut
+    // there, so the columns after it close and it slides back
+    pane key=column.key width=220 style="card" stacked=column.stacked {
+      menu {
+        if: column.editable then: {
+          item "Data slot" {
+            on-choose {
+              let prompt = self promptFor: "slot" in: column.path
+              let name ""
+              let shown = self show
+                path: path
+                open: open
+                hidden: hidden
+                prompt: prompt
+                back: back
+                forward: forward
+            }
+          }
+          item "View slot" {
+            on-choose {
+              let prompt = self promptFor: "ui" in: column.path
+              let name ""
+              let shown = self show
+                path: path
+                open: open
+                hidden: hidden
+                prompt: prompt
+                back: back
+                forward: forward
+            }
+          }
+          item "Event slot" {
+            on-choose {
+              let prompt = self promptFor: "event" in: column.path
+              let name "evt_"
+              let shown = self show
+                path: path
+                open: open
+                hidden: hidden
+                prompt: prompt
+                back: back
+                forward: forward
+            }
+          }
+          item "Script slot" {
+            on-choose {
+              let prompt = self promptFor: "code" in: column.path
+              let name ""
+              let shown = self show
+                path: path
+                open: open
+                hidden: hidden
+                prompt: prompt
+                back: back
+                forward: forward
+            }
+          }
+          item "Value slot" {
+            on-choose {
+              let prompt = self promptFor: "value" in: column.path
+              let name ""
+              let shown = self show
+                path: path
+                open: open
+                hidden: hidden
+                prompt: prompt
+                back: back
+                forward: forward
+            }
+          }
+          item "Link a reference" {
+            on-choose {
+              let prompt = self promptFor: "link" in: column.path
+              let name ""
+              let shown = self show
+                path: path
+                open: open
+                hidden: hidden
+                prompt: prompt
+                back: back
+                forward: forward
+            }
+          }
+        }
+      }
+      header {
+        entry column.name icon=column.icon detail=column.package style="header"
+      }
+      list gap=0 empty="No slots" {
+        for: row in: column.rows {
+          entry row.name icon=row.icon detail=row.detail count=row.count selected=row.selected inherited=row.inherited {
+            menu {
+              item "Copy path" {
+                on-choose {
+                  let effects = self copying text: row.path
+                }
+              }
+              // its uses, in the search sheet, e.g. what calls a code slot
+              item "Find references" {
+                on-choose {
+                  let query row.path
+                  let found = self referencing path: row.path
+                  let searching #true
+                }
+              }
+              if: column.editable then: {
+                divider
+                item "Data slot" {
+                  on-choose {
+                    let prompt = self promptFor: "slot" in: column.path
+                    let name ""
+                    let shown = self show
+                      path: path
+                      open: open
+                      hidden: hidden
+                      prompt: prompt
+                      back: back
+                      forward: forward
+                  }
+                }
+                item "Event slot" {
+                  on-choose {
+                    let prompt = self promptFor: "event" in: column.path
+                    let name "evt_"
+                    let shown = self show
+                      path: path
+                      open: open
+                      hidden: hidden
+                      prompt: prompt
+                      back: back
+                      forward: forward
+                  }
+                }
+                item "Script slot" {
+                  on-choose {
+                    let prompt = self promptFor: "code" in: column.path
+                    let name ""
+                    let shown = self show
+                      path: path
+                      open: open
+                      hidden: hidden
+                      prompt: prompt
+                      back: back
+                      forward: forward
+                  }
+                }
+                item "Value slot" {
+                  on-choose {
+                    let prompt = self promptFor: "value" in: column.path
+                    let name ""
+                    let shown = self show
+                      path: path
+                      open: open
+                      hidden: hidden
+                      prompt: prompt
+                      back: back
+                      forward: forward
+                  }
+                }
+                item "Link a reference" {
+                  on-choose {
+                    let prompt = self promptFor: "link" in: column.path
+                    let name ""
+                    let shown = self show
+                      path: path
+                      open: open
+                      hidden: hidden
+                      prompt: prompt
+                      back: back
+                      forward: forward
+                  }
+                }
+              }
+              if: row.own then: {
+                divider
+                item "Rename {row.name}" {
+                  on-choose {
+                    let prompt = self promptFor: "rename" in: column.path old: row.name of: row.icon
+                    let name row.name
+                    let shown = self show
+                      path: path
+                      open: open
+                      hidden: hidden
+                      prompt: prompt
+                      back: back
+                      forward: forward
+                  }
+                }
+                item "Remove {row.name}" {
+                  on-choose {
+                    let confirm = self confirming path: row.path
+                      kind: row.icon
+                      name: row.name
+                      then: column.path
+                  }
+                }
+              }
+            }
+            // its source text, whatever it is, e.g. a value slot's type and default, to edit as text
+            on-double-tap {
+              let state = self go state: state to: row.path whole: #true
+            }
+            on-tap {
+              if: modifiers is "command" then: {
+                let effects = self windowing path: row.path
+                return
+              }
+              let state = self go state: state to: row.path
+            }
+          }
+        }
+      }
+      // a new slot's name, or a slot's new name, at the foot of the column it's in
+      if: column.prompt exists then: {
+        column {
+          field name placeholder=prompt.placeholder focused=#true {
+            on-submit {
+              try: {
+                self make prompt: prompt name: name
+              }
+              catch: error {
+                let status error.message
+                let problems = self problems of: error
+                let shown = self show
+                  path: path
+                  open: open
+                  hidden: hidden
+                  prompt: prompt
+                  back: back
+                  forward: forward
+                return
+              }
+              // at what it made, its text loaded by the redraw the commit brings, since this run
+              // still sees the program as it was, without it
+              let made = self after prompt: prompt name: name path: path
+              let state = self go state: state to: made
+              let text ""
+            }
+            on-cancel {
+              let prompt = self promptFor: "" in: ""
+              let shown = self show
+                path: path
+                open: open
+                hidden: hidden
+                prompt: prompt
+                back: back
+                forward: forward
+            }
+          }
+          text status style="faint"
+          list {
+            for: problem in: problems {
+              text problem.text style="faint"
+            }
+          }
+        }
+      }
+      // a link's picker: what's typed searched as it's typed, a match tapped, or the first, or
+      // the path typed, on Enter, linked
+      if: column.linking exists then: {
+        column {
+          text "Link {prompt.in} to" style="faint"
+          row gap=4 {
+            field name placeholder="A ref's or slot's name, e.g. Theme" focused=#true {
+              on-change {
+                let matches = self search query: name
+              }
+              on-cancel {
+                let prompt = self promptFor: "" in: ""
+                let matches = List new
+                let shown = self show
+                  path: path
+                  open: open
+                  hidden: hidden
+                  prompt: prompt
+                  back: back
+                  forward: forward
+              }
+            }
+            button "Link" {
+              on-tap {
+                let to = self linkingTo name: name matches: matches
+                unless: to.isEmpty then: {
+                  try: {
+                    Browser.Edit link path: prompt.in link: to
+                    let prompt = self promptFor: "" in: ""
+                    let matches = List new
+                    let status ""
+                    let problems = List new
+                  }
+                  catch: error {
+                    let status error.message
+                    let problems = self problems of: error
+                  }
+                  let shown = self show
+                    path: path
+                    open: open
+                    hidden: hidden
+                    prompt: prompt
+                    back: back
+                    forward: forward
+                }
+              }
+            }
+          }
+          list gap=0 {
+            for: hit in: matches {
+              entry hit.name icon=hit.icon detail=hit.path {
+                on-tap {
+                  try: {
+                    Browser.Edit link path: prompt.in link: hit.path
+                    let prompt = self promptFor: "" in: ""
+                    let matches = List new
+                    let status ""
+                    let problems = List new
+                  }
+                  catch: error {
+                    let status error.message
+                    let problems = self problems of: error
+                  }
+                  let shown = self show
+                    path: path
+                    open: open
+                    hidden: hidden
+                    prompt: prompt
+                    back: back
+                    forward: forward
+                }
+              }
+            }
+          }
+          text status style="faint"
+          list {
+            for: problem in: problems {
+              text problem.text style="faint"
+            }
+          }
+        }
+      }
+      unless: column.links isEmpty then: {
+        footer style="well" {
+          list gap=0 {
+            for: link in: column.links {
+              entry link.name icon=link.icon detail=link.package accessory=link.eye inherited=link.hidden {
+                menu {
+                  item "Copy path" {
+                    on-choose {
+                      let effects = self copying text: link.path
+                    }
+                  }
+                  if: column.editable then: {
+                    divider
+                    item "Remove {link.name}" {
+                      on-choose {
+                        try: {
+                          Browser.Edit unlink path: column.path link: link.path
+                        }
+                        catch: error {
+                          let status error.message
+                          let problems = self problems of: error
+                        }
+                      }
+                    }
+                  }
+                }
+                on-accessory {
+                  let hidden = self toggle open: hidden package: link.path
+                  let shown = self show
+                    path: path
+                    open: open
+                    hidden: hidden
+                    prompt: prompt
+                    back: back
+                    forward: forward
+                  let drafts = self drafts shown: shown
+                  let draft drafts.draft
+                  let comment drafts.comment
+                }
+                on-tap {
+                  if: modifiers is "command" then: {
+                    let effects = self windowing path: link.path
+                    return
+                  }
+                  let state = self go state: state to: link.path
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // The frames a debugged run is stopped in, innermost first, each showing its code.
+  (ui)stack {
+    pane key="stack" width=240 style="card" {
+      header {
+        entry "Call stack" icon="code" style="header"
+      }
+      list {
+        for: frame in: run.frames {
+          entry frame.code note=frame.next code=#true style="debugger" selected=frame.selected {
+            on-tap {
+              let state = self debugTo: state step: step frame: frame.place
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // The variables of the frame a debugged run is stopped in, as they were before the line it runs
+  // next.
+  (ui)variables {
+    pane key="variables" width=280 style="card" {
+      header {
+        entry "Variables" icon="value" style="header"
+      }
+      // a tree, as a debugger's: each name and its value, opened to what it holds, however deep
+      list empty="No variables yet" {
+        for: row in: tree {
+          // as a line of code, e.g. orders = Index.List (6), as an editor's debugger shows it
+          entry "{row.name} = {row.value}" code=#true disclosure=row.disclosure inset=row.inset style="debugger" {
+            on-tap {
+              if: row.holds then: {
+                let expanded = self toggle open: expanded package: row.path
+                let tree = self treeOf rows: run.rows expanded: expanded
+              }
+            }
+            menu {
+              item "Set {row.variable}…" {
+                on-choose {
+                  let setting row.variable
+                  let setText row.kdl
+                }
+              }
+              item "Open {row.variable} in a Window" {
+                on-choose {
+                  let effects = Browser.Viewer opening file: debug step: step frame: run.frame name: row.variable sets: sets
+                }
+              }
+            }
+          }
+        }
+      }
+      // a value being set by hand, as KDL, e.g. ownerPath "Todo.Todo", set before this step on
+      // Enter, so the run goes on with it
+      unless: setting isEmpty then: {
+        field setText placeholder="e.g. {setting} \"Todo.Todo\"" focused=#true {
+          on-submit {
+            let state = self setValue: state kdl: setText
+          }
+          on-cancel {
+            let setting ""
+          }
+        }
+      }
+    }
+  }
+
+  // The code editor for the code, screen or source picked last. It shows its name, its input and
+  // output, and its text, which command-s commits, or control-s off a Mac.
+  (ui)editor {
+    pane key="editor" grow=1 style="card" {
+      // its name, which shows its input, output and the rest as slots, its input and output
+      // on a line, then its comment; its text is its body, the lines inside its source
+      header {
+          // a screen's eye, shown only for a view and its layout, previews it in a window of its own
+          entry editor.name icon=editor.icon detail=editor.package style="header" accessory=editor.preview {
+            on-tap {
+              let state = self go state: state to: editor.index
+            }
+            on-accessory {
+              let effects = Browser.Preview opening screen: editor.screen
+            }
+            menu {
+              item "Show in Index" {
+                on-choose {
+                  let state = self go state: state to: editor.index
+                }
+              }
+              item "Find references" {
+                on-choose {
+                  let query path
+                  let found = self referencing path: path
+                  let searching #true
+                }
+              }
+              item "Edit Body" {
+                on-choose {
+                  let state = self go state: state to: path whole: #false
+                }
+              }
+              item "Edit Full Text" {
+                on-choose {
+                  let state = self go state: state to: path whole: #true
+                }
+              }
+            }
+          }
+      }
+      text editor.signature style="signature"
+      //text editor.comment style="faint"
+      text status style="faint"
+      list {
+        for: problem in: problems {
+          text problem.text style="faint"
+        }
+      }
+      // a source opened whole, e.g. by a double-click, takes the keys, its cursor where it's put
+      code text line=line column=column through=through mark=mark pointer=pointer focused=selection.whole {
+        on-save {
+          try: {
+            let whole = self compose selection: selection text: text
+            let hash = Program commit module: selection.module text: whole base: selection.base
+            // a toast, over the screen, so the code under the status doesn't move; the status
+            // is for what's wrong, and is cleared
+            let status ""
+            let toast = UI.Toast message: "Committed"
+            let problems = List new
+            selection base=hash
+          }
+          catch: error {
+            let status error.message
+            let problems = self problems of: error
+          }
+        }
+      }
+
+      // debugging, how the run failed, at the foot of its code, and what could fix it
+      if: run exists then: {
+        for: failure in: run.failures {
+          footer {
+            column gap=6 style="failure" {
+              text failure.message style="failureTitle"
+              text failure.about
+              // the fixes its error offers, e.g. converting a value or widening a slot's type
+              list {
+                for: fix in: failure.fixes {
+                  row {
+                    button fix.label {
+                      on-tap {
+                        let effects = self fixing fix: fix
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // A value picked, for `value`, its ref's own, committed on Enter, or when it's left.
+  (ui)value {
+    pane key="value" width=320 style="card" {
+      header {
+        entry value.name icon="value" detail=value.type style="header"
+      }
+      field draft placeholder="Empty" {
+        on-submit {
+          try: {
+            self save path: value.owner name: value.name value: draft
+            let status ""
+            let problems = List new
+          }
+          catch: error {
+            let status error.message
+            let problems = self problems of: error
+          }
+        }
+      }
+      text value.note style="faint"
+      text status style="faint"
+      list {
+        for: problem in: problems {
+          text problem.text style="faint"
+        }
+      }
+    }
+  }
+
+  // What's picked's comment, for `about`, and what links it.
+  (ui)about {
+    pane key="about" grow=1 style="aside" {
+      // its comment, the guide to it, as markdown, its links going where they lead, after an
+      // info icon at its top, as v2's; its pencil, at its end, edits it as text, in a field in its
+      // place
+      row gap=6 align="top" {
+        text "" icon="info"
+        // the comment and its pencil, or the field editing it, in a column that takes the room
+        column grow=1 {
+          if: commenting then: {
+            field comment placeholder="No comment" multiline=#true bordered=#false focused=#true {
+              on-submit {
+                try: {
+                  self save path: about.path name: "comment" value: comment
+                  let status ""
+                  let problems = List new
+                  let commenting #false
+                }
+                catch: error {
+                  let status error.message
+                  let problems = self problems of: error
+                }
+              }
+              on-cancel {
+                let commenting #false
+              }
+            }
+          }
+          else: {
+            row gap=6 align="top" {
+              text about.comment format="markdown" {
+                on-link {
+                  let state = self go state: state to: link
+                }
+                on-double-tap {
+                  let commenting #true
+                }
+              }
+              /-button "" icon="edit" tooltip="Edit the comment" {
+                on-tap {
+                  let commenting #true
+                }
+              }
+            }
+          }
+        }
+      }
+      text status style="faint"
+      list {
+        for: problem in: problems {
+          text problem.text style="faint"
+        }
+      }
+      // what links it, for a ref or slot, not a package
+      if: about.linkable then: {
+        column {
+          text "Linked by {about.count}" style="header"
+          list gap=0 {
+            for: by in: about.linkedBy {
+              entry by.name icon=by.icon detail=by.package {
+                on-tap {
+                  if: modifiers is "command" then: {
+                    let effects = self windowing path: by.path
+                    return
+                  }
+                  let state = self go state: state to: by.path
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // The search over every ref and its slots by name, each found opening where it is.
+  (ui)finder {
+    if: searching then: {
+      sheet {
+        title "Search"
+        field query placeholder="A name or any text, e.g. toggle or Committed" focused=#true {
+          on-submit {
+            let found = self search query: query
+          }
+          on-cancel {
+            let searching #false
+          }
+        }
+        // at most as tall as a small window, scrolling past it, so many results stay on screen
+        column gap=0 scrolls=#true maxHeight=420 {
+          // grouped by ref, as an editor groups by file: the ref, its package and how many,
+          // then what was found in it, set in, each opening at its line
+          list gap=0 empty="Type a name or text and press Enter" {
+            for: group in: found {
+              entry group.name icon=group.icon detail=group.detail count=group.count style="header" {
+                on-tap {
+                  let searching #false
+                  if: modifiers is "command" then: {
+                    let effects = self windowing path: group.path
+                    return
+                  }
+                  let state = self go state: state to: group.path
+                }
+              }
+              for: hit in: group.hits {
+                entry hit.name icon=hit.icon detail=hit.detail inset=16 {
+                  on-tap {
+                    let searching #false
+                    if: modifiers is "command" then: {
+                      let effects = self windowing path: hit.path
+                      return
+                    }
+                    let state = self go state: state to: hit.path line: hit.line
+                  }
+                }
+              }
+            }
+          }
+        }
+        row gap=8 {
+          spacer
+          button "Close" {
+            on-tap {
+              let searching #false
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // The sheet that asks first, e.g. before removing a slot.
+  (ui)confirm {
+    if: confirm exists then: {
+      sheet {
+        title confirm.title
+        text confirm.note style="faint"
+        row gap=8 {
+          spacer
+          button "Cancel" {
+            on-tap {
+              let confirm #null
+            }
+          }
+          button "Remove" {
+            on-tap {
+              try: {
+                Browser.Edit remove path: confirm.path kind: confirm.kind
+                let path confirm.then
+                let status ""
+                let problems = List new
+              }
+              catch: error {
+                let status error.message
+                let problems = self problems of: error
+              }
+              let confirm #null
+              let shown = self show
+                path: path
+                open: open
+                hidden: hidden
+                prompt: prompt
+                back: back
+                forward: forward
+            }
+          }
+        }
+      }
+    }
+  }
+
+
+  // The browser's view of a path, e.g. `UI.Tap.type`. It answers the tree, a column for the ref
+  // picked and each slot picked in it, leaving out the rows a hidden link brings, then code's
+  // editor, a value, or what's picked's comment and what links it, and the window's title and icon.
+  show Index.Code {
+    input {
+      // The path to show, e.g. `UI.Tap.type`, `UI.Tap`, `UI`, or empty.
+      path Index.String
+      // The packages open in the tree.
+      open Index.List Index.Optional
+      // The links whose slots are left out, e.g. `Index.Ref`.
+      hidden Index.List Index.Optional
+      // A [Browser.NamePrompt](Browser.NamePrompt), if a new slot, ref or name is being typed.
+      prompt Index.Optional
+      // The history back, for whether it can go back.
+      back Index.List Index.Optional
+      // The history forward.
+      forward Index.List Index.Optional
+      // `#true` when what's picked last shows as its source text in an editor, whatever it is, e.g.
+      // a value slot's with its type and default, by a double-click.
+      whole Index.Boolean Index.Optional
+    }
+    output Browser.Shown
+
+    (code)source {
+      // what the columns are drawn from: the tree, and the field asking for a new name, if any
+      let {
+        tree self tree open: input.open path: input.path
+        prompt input.prompt ifAbsent: { self promptFor: "" in: "" }
+        isRefPrompt prompt.kind in: "ref" "eventRef"
+        columns List new
+        refPrompt #null
+        editor #null
+        value #null
+        about #null
+      }
+      // a new ref's name is asked for beside the tree, the rest in their column
+      if: isRefPrompt then: {
+        let refPrompt prompt
+      }
+
+      let whole = input.whole ifAbsent: #false
+      if: input.path.isEmpty then: { let whole #false }
+
+      // e.g. UI, Tap, then type: the package, the ref, then each slot, each opening the next
+      let {
+        parts input.path split: "."
+        packageName parts.first
+        at ""
+        addTo ""
+        pickedOwn #false
+        kind "ref"
+        icon "package"
+        picked Ref new
+      }
+      for: part at: i in: parts {
+        if: i is 1 then: {
+          let at part
+          next
+        }
+        let at "{at}.{part}"
+        let icon kind
+
+        // code with no source, a built-in or the host's, has no text to edit, so it's shown as a
+        // slot is, its column, comment and what links it, e.g. Host.Program.running
+        if: kind is "code" then: {
+          let code = Program resolve path: at
+          if: code exists then: {
+            let codeSlots = Mirror slots of: code
+            unless: codeSlots has: "source" then: { let kind "slot" }
+          }
+        }
+
+        // code opens a column of its slots, its input, output and source, as a screen does its
+        // state and layout, only when one's picked, e.g. by Show in Index; picked itself, it's
+        // its editor
+        let opens = kind in: "ref" "slot" "event"
+        if: kind in: "code" "view" and: { i < parts.length }
+        then: {
+          let opens #true
+        }
+        // asked for whole, e.g. by a double-click, what's picked last is its source alone, without
+        // a column of its own slots
+        if: whole and: { i is parts.length }
+        then: {
+          let opens #false
+        }
+        unless: opens then: { next }
+        let target = Program resolve path: at
+        if: target isNothing then: { next }
+
+        // its own, declared here, not inherited, so it can be changed here
+        let declared = Mirror path of: target
+        let editable = declared is at
+        if: editable then: { let addTo at }
+
+        // its rows, the next part picked among them
+        let chosen = parts at: i + 1
+        let kind "none"
+        let entries = Mirror entries of: target
+        let rows = collect: row in: entries {
+          // left out by a hidden link of its own, e.g. Sql.DurableTable, or where it's declared,
+          // however far up, e.g. Index.Ref's is and send on a todo
+          if: self has list: input.hidden item: row.via then: { next }
+          if: self has list: input.hidden item: row.from then: { next }
+
+          let {
+            selected row.name is chosen
+            inherited row.from exists
+            own editable and: { not: inherited }
+          }
+          if: selected then: {
+            let kind row.kind
+            let picked row
+            let pickedOwn own
+          }
+          Ref new {
+            name row.name
+            path "{at}.{row.name}"
+            icon row.kind
+            detail row.value ifAbsent: row.detail
+            count row.count
+            selected
+            inherited
+            own
+          }
+        }
+
+        // its links, e.g. Sql.DurableTable, each by its package
+        let linked = Mirror links of: target
+        let links = collect: link in: linked {
+          let {
+            linkNames link split: "."
+            linkPackage linkNames.first
+            linkTarget Program resolve path: link
+            linkIcon "ref"
+            linkHidden self has list: input.hidden item: link
+            eye "eye"
+          }
+          if: linkTarget exists and: { Mirror leadsTo of: linkTarget path: "Events.Event" }
+          then: {
+            let linkIcon "event"
+          }
+          if: linkHidden then: { let eye "hidden" }
+          Ref new {
+            name link after: "{linkPackage}."
+            path link
+            package linkPackage
+            icon linkIcon
+            eye
+            hidden linkHidden
+          }
+        }
+
+        // a new slot's or name's field, or a link's picker, at the foot of the column it's for
+        let {
+          promptHere #null
+          linkingHere #null
+        }
+        if: prompt.in is at and: { not: isRefPrompt }
+        then: {
+          if: prompt.kind is "link" then: {
+            let linkingHere prompt
+          }
+          else: {
+            let promptHere prompt
+          }
+        }
+        let column = Browser.Column new {
+          key at
+          path at
+          name part
+          icon
+          package packageName
+          rows
+          links
+          editable
+          prompt promptHere
+          linking linkingHere
+          stacked chosen exists
+        }
+        columns add: column
+      }
+
+      // what's picked last: code's text, a value, or a slot's comment and what links it, and
+      // the window's title, e.g. CareHub - JotForm, then .evt_http.handler dimmed
+      let {
+        count parts.length
+        name parts at: count
+        refName parts at: 2
+        title "{packageName} - {refName}"
+        detail input.path after: "{packageName}.{refName}"
+        described Program resolve path: at
+        comment ""
+      }
+      if: described exists then: {
+        let comment = Mirror comment of: described
+      }
+      if: comment isNothing then: {
+        let comment ""
+      }
+      if: kind in: "code" "source" "view" "menu" then: {
+        // its input and output on a line, e.g. (id Number) → Todo, or a screen's state, and where
+        // they're shown as slots
+        let signature ""
+        let index at
+        if: described exists then: {
+          let signature = self signature of: described
+          let ownSlots = Mirror slots of: described
+          if: ownSlots has: "output" then: {
+            let index "{at}.output"
+          }
+          if: ownSlots has: "input" then: {
+            let index "{at}.input"
+          }
+          if: ownSlots has: "state" then: {
+            let index "{at}.state"
+          }
+        }
+        // the screen it is, or its layout is, to preview, e.g. Todo.Todo.view for
+        // Todo.Todo.view.layout, but none for a fragment, e.g. Browser.Browser.toolbar
+        let {
+          screen ""
+          preview ""
+        }
+        if: kind is "view" and: described exists then: {
+          let viewLinks = Mirror links of: described
+          if: viewLinks has: "UI.View" then: { let screen at }
+          let viewOwner = Mirror owner of: described
+          if: screen.isEmpty and: viewOwner exists then: {
+            let ownerLinks = Mirror links of: viewOwner
+            if: ownerLinks has: "UI.View" then: { let screen = Mirror path of: viewOwner }
+          }
+          unless: screen.isEmpty then: { let preview "eye" }
+        }
+        let editor = Ref new {
+          name
+          icon kind
+          package packageName
+          comment
+          signature
+          index
+          screen
+          preview
+        }
+        let icon kind
+      }
+      if: kind is "value" then: {
+        // its ref's own is edited there, e.g. Todo.Todo for Todo.Todo.remind_to; one inherited,
+        // where it's declared, for now
+        let ownerPath packageName
+        for: ownerPart at: j in: parts {
+          if: j > 1 and: { j < count }
+          then: {
+            let ownerPath "{ownerPath}.{ownerPart}"
+          }
+        }
+        let note ""
+        if: picked.from exists then: {
+          let note "Inherited from {picked.from}, and changed there"
+          let ownerPath picked.from
+        }
+        let value = Ref new {
+          name
+          value picked.value
+          type picked.type ifAbsent: "String"
+          owner ownerPath
+          note
+        }
+        let icon "value"
+      }
+      if: kind in: "none" "ref" and: { count > 1 }
+      then: {
+        let linkers = List new
+        if: described exists then: {
+          let linkers = described linkedBy
+        }
+        let linkedBy = collect: by in: linkers {
+          let {
+            byPath Mirror path of: by
+            byNames byPath split: "."
+            byPackage byNames.first
+          }
+          Ref new {
+            name byPath after: "{byPackage}."
+            path byPath
+            package byPackage
+            icon "ref"
+          }
+        }
+        let linkCount = linkedBy length
+        let about = Browser.About new {
+          path at
+          comment
+          count linkCount
+          linkedBy
+          linkable #true
+        }
+      }
+      // a package picked: its comment, which nothing links
+      if: count is 1 then: {
+        let packageComment ""
+        let packages = Program packages
+        for: pkg in: packages {
+          if: pkg.name is packageName and: { pkg.comment exists }
+          then: {
+            let packageComment pkg.comment
+          }
+        }
+        let none = List new
+        // a package's comment, which nothing links
+        let about = Browser.About new {
+          path packageName
+          comment packageComment
+          count 0
+          linkedBy none
+          linkable #false
+        }
+        let title packageName
+        let detail ""
+      }
+      if: input.path is "" then: {
+        let title "Browser"
+        let detail ""
+      }
+
+      // its source, asked for whole, e.g. by a double-click: what's picked last as its text in an
+      // editor, whatever it is, e.g. a value slot's type and default, in place of its value or
+      // what links it. Code and screens have theirs already.
+      if: whole and: { editor isNothing }
+      then: {
+        let value #null
+        let about #null
+        let sourceIcon kind
+        if: count is 1 then: { let sourceIcon "package" }
+        if: sourceIcon is "none" then: { let sourceIcon "slot" }
+        if: count is 2 then: { let sourceIcon "ref" }
+        let editor = Ref new {
+          name
+          icon sourceIcon
+          package packageName
+          comment
+          signature ""
+          index at
+          screen ""
+          preview ""
+        }
+        let icon sourceIcon
+      }
+
+      // what the toolbar can do: go back or forward, add to the deepest column that can change,
+      // remove what's picked
+      let {
+        canBack input.back exists and: { input.back.length > 0 }
+        canForward input.forward exists and: { input.forward.length > 0 }
+        canAdd addTo isNot ""
+        canRemove pickedOwn
+        linkTo addTo
+      }
+      // a link goes on what's picked, if it's its ref's own, e.g. Todo.Todo.view.theme, else on
+      // the deepest column that can change
+      if: pickedOwn then: {
+        let linkTo input.path
+      }
+
+      // a link's picker for what has no column of its own, e.g. a value, at the foot of the
+      // column it's in
+      if: prompt.kind is "link" then: {
+        let itsColumn = select: column in: columns { column.path is prompt.in }
+        if: itsColumn.isEmpty then: {
+          for: column in: columns {
+            let within = prompt.in after: "{column.path}."
+            unless: within is prompt.in then: {
+              let pieces = within split: "."
+              if: pieces.length is 1 then: {
+                column linking=prompt
+              }
+            }
+          }
+        }
+      }
+
+      // what the toolbar adds, each or nothing: a ref, with a package picked, or a slot, link and
+      // the rest, to the deepest column that can change, with a ref or slot picked
+      let {
+        refAdd #null
+        slotAdd #null
+      }
+      if: count is 1 then: {
+        let refAdd packageName
+      }
+      if: count > 1 and: canAdd then: {
+        let slotAdd addTo
+      }
+      Browser.Shown new {
+        refPrompt
+        target addTo
+        linkTo
+        canAdd
+        refAdd
+        slotAdd
+        canRemove
+        canBack
+        canForward
+        title
+        detail
+        icon
+        tree
+        columns
+        editor
+        value
+        about
+      }
+    }
+  }
+
+  // The starting values of the browser's fields for what's shown: the value picked, and the comment
+  // of what's picked.
+  drafts Index.Code {
+    input {
+      shown Browser.Shown
+    }
+
+    (code)source {
+      let {
+        value input.shown.value
+        about input.shown.about
+        draft ""
+        comment ""
+      }
+      if: value exists then: {
+        let draft value.value
+      }
+      if: about exists then: {
+        let comment about.comment
+      }
+      Ref new draft: draft comment: comment
+    }
+  }
+
+  // Sets one property of a ref's or slot's node and commits its package, e.g. a value, `remind_to`
+  // on `Todo.Todo`, or a `comment`. An empty comment takes it off. A commit that's refused raises
+  // its problems.
+  save Index.Code {
+    input {
+      // The ref or slot whose node holds the property, e.g. `Todo.Todo`.
+      path Index.String
+      // The property's name, e.g. `remind_to`, or `comment`.
+      name Index.String
+      // The property's new value.
+      value Index.String
+    }
+
+    (code)source {
+      // a package's, e.g. Todo's comment, on its package node, or taken off for an empty value
+      let parts = input.path split: "."
+      if: parts.length is 1 then: {
+        let packages = Program packages
+        for: pkg in: packages {
+          if: pkg.name is input.path then: {
+            let whole = Store read module: pkg.module
+            let base = whole sha256
+            if: input.value.isEmpty then: {
+              let text = Program setHeader package: input.path name: input.name
+            }
+            else: {
+              let text = Program setHeader
+                package: input.path
+                name: input.name
+                value: input.value
+            }
+            Program commit module: pkg.module text: text base: base
+          }
+        }
+        return
+      }
+      let owner = Program resolve path: input.path
+      let module = Mirror module of: owner
+      let whole = Store read module: module
+      let base = whole sha256
+
+      // an empty comment, taken off
+      if: input.name is "comment" and: { input.value.isEmpty }
+      then: {
+        let text = Mirror set of: owner name: input.name
+      }
+      else: {
+        let text = Mirror set of: owner name: input.name value: input.value
+      }
+      Program commit module: module text: text base: base
+    }
+  }
+
+  // The field asking for a new name, a [Browser.NamePrompt](Browser.NamePrompt), e.g. `self
+  // promptFor: "slot" in: target`, or none for `in` empty.
+  promptFor Index.Code {
+    input {
+      // The kind of name it asks for: `slot`, `event`, `code`, `ui`, `value`, `link`, `rename`,
+      // `ref` or `eventRef`.
+      kind Index.String
+      // The ref or slot a new slot goes in, or a slot's column, e.g. `Todo.Todo`, or a package, for
+      // a new ref.
+      in Index.String
+      // The name being changed, for `rename`.
+      old Index.String Index.Optional
+      // The kind of what's being renamed, e.g. `value`.
+      of Index.String Index.Optional
+    }
+    output Browser.NamePrompt
+
+    (code)source {
+      // what the field shows while it's empty, by what it names
+      let placeholders = Ref new {
+        slot "New slot's name"
+        event "New event slot's name, e.g. evt_http"
+        code "New script slot's name"
+        ui "New view's name"
+        value "New value's name"
+        link "A ref's path to link, e.g. Index.Optional"
+        rename "Its new name"
+        ref "New reference's name"
+        eventRef "New event reference's name"
+      }
+      let placeholder = placeholders get: input.kind
+      Browser.NamePrompt new {
+        in input.in
+        kind input.kind
+        old input.old ifAbsent: ""
+        of input.of ifAbsent: ""
+        placeholder placeholder ifAbsent: ""
+      }
+    }
+  }
+
+  // Makes what a name typed makes, by what's being named: a slot, a link, a name changed, or a ref.
+  make Index.Code {
+    input {
+      prompt Browser.NamePrompt
+      // The name typed, e.g. `due`.
+      name Index.String
+    }
+
+    (code)source {
+      let prompt input.prompt
+      if: prompt.kind is "link" then: {
+        return Browser.Edit link path: prompt.in link: input.name
+      }
+      if: prompt.kind is "rename" then: {
+        return Browser.Edit rename path: "{prompt.in}.{prompt.old}"
+          name: input.name
+          kind: prompt.of
+      }
+      if: prompt.kind is "ref" then: {
+        return Browser.Edit newRef package: prompt.in name: input.name kind: "ref"
+      }
+      if: prompt.kind is "eventRef" then: {
+        return Browser.Edit newRef package: prompt.in name: input.name kind: "event"
+      }
+      Browser.Edit add in: prompt.in name: input.name kind: prompt.kind
+    }
+  }
+
+  // Answers where the browser is after a name's made: at what it made, the name changed in its
+  // path, or where it was, for a link.
+  after Index.Code {
+    input {
+      prompt Browser.NamePrompt
+      name Index.String
+      // The path the browser was at.
+      path Index.String
+    }
+    output Index.String
+
+    (code)source {
+      let prompt input.prompt
+      if: prompt.kind is "link" then: { return input.path }
+      // e.g. Todo.Todo.heading.source for Todo.Todo.title.source, title renamed heading
+      if: prompt.kind is "rename" then: {
+        let old "{prompt.in}.{prompt.old}"
+        let within = input.path is old or: { input.path startsWith: "{old}." }
+        unless: within then: { return input.path }
+        let rest = input.path after: old
+        return "{prompt.in}.{input.name}{rest}"
+      }
+      "{prompt.in}.{input.name}"
+    }
+  }
+
+  // A removal that asks first. It answers its title, what it does, and where the browser goes
+  // after, for the screen's sheet.
+  confirming Index.Code {
+    input {
+      // The path to remove, e.g. `Todo.Todo.title`.
+      path Index.String
+      // The kind of what's removed, e.g. `slot`, `value` or `ref`.
+      kind Index.String
+      // The name of what's removed, e.g. `title`.
+      name Index.String
+      // The path the browser goes to after, e.g. its column, `Todo.Todo`.
+      then Index.String
+    }
+    output Index.Ref
+
+    (code)source {
+      Ref new {
+        title "Remove {input.name}?"
+        note "{input.path} and everything in it will be removed from its package's text."
+        path input.path
+        kind input.kind
+        then input.then
+      }
+    }
+  }
+
+  // A copy to the clipboard, as the screen's effects.
+  copying Index.Code {
+    input {
+      text Index.String
+    }
+    output Index.List
+
+    (code)source {
+      let copy = UI.Effect new kind: "copy" text: input.text
+      let effects = List new
+      effects add: copy
+      effects
+    }
+  }
+
+  // Debugs the browser's failure, stopped before a step, and answers the state that changes: the
+  // code a frame runs there, its line highlighted, and what the frame held. Step 0 is the run's
+  // first line.
+  debugTo Index.Code {
+    input {
+      // The browser's state, its `debug` the failure file.
+      state Browser.Browser.view.state
+      // The step to stop before, or `0` for the first.
+      step Index.Number
+      // The frame to show, from 1, the innermost. It's the innermost unless given.
+      frame Index.Number Index.Optional
+    }
+    output Browser.Browser.view.state
+
+    (code)source {
+      let from input.state
+      let run = self stopAt file: from.debug step: input.step frame: input.frame sets: from.sets
+      let moved = self go: from to: run.code
+      let line = run.line - moved.selection.line + 1
+      let tree = self treeOf rows: run.rows expanded: from.expanded
+      moved line=line through=line mark=run.mark pointer=line debug=from.debug step=run.step run=run tree=tree
+    }
+  }
+
+  // A debugged frame's names as the tree shown: each row whose parents are all opened, with its
+  // disclosure, `open`, `closed` or none, and its inset by its depth, a leaf's set in past its
+  // siblings' disclosures.
+  treeOf Index.Code {
+    input {
+      // The rows, as [Run.Paused](Run.Paused)'s `rows`, depth first.
+      rows Index.List
+      // The paths opened, e.g. `orders` and `orders.1`.
+      expanded Index.List Index.Optional
+    }
+    output Index.List
+
+    (code)source {
+      let expanded = input.expanded ifAbsent: { List new }
+      let rows = input.rows ifAbsent: { List new }
+      // the paths shown and opened, so a row shows only under one
+      let opened = List new
+      let kdl ""
+      collect: row in: rows {
+        // its variable's KDL, on its first row, for those under it too
+        if: row.depth is 0 then: { let kdl row.kdl }
+        unless: row.depth is 0 then: {
+          unless: opened has: row.parent then: { next }
+        }
+        let open = row.holds and: { expanded has: row.path }
+        if: open then: { opened add: row.path }
+        let disclosure ""
+        if: row.holds then: { let disclosure "closed" }
+        if: open then: { let disclosure "open" }
+        let inset = row.depth * 14
+        unless: row.holds then: { let inset = inset + 14 }
+        Ref new {
+          name row.name
+          value row.value
+          path row.path
+          variable row.variable
+          kdl
+          holds row.holds
+          disclosure
+          inset
+        }
+      }
+    }
+  }
+
+  // The explanation of a failure's error, and the fixes it offers, if it's an
+  // [Errors.Error](Errors.Error), e.g. [Errors.TypeMismatch](Errors.TypeMismatch)'s `convert` and
+  // `widen`. Otherwise it answers its cause as text, e.g. `receiver=Index.String selector=local`,
+  // and no fixes.
+  explain Index.Code {
+    input {
+      // The failure's error, e.g. `Errors.TypeMismatch`.
+      error Index.String
+      // The error's details.
+      cause Index.Optional
+      // The code it failed in.
+      code Index.String
+      // The line it failed at in its package.
+      line Index.Number
+    }
+
+    (code)source {
+      let about ""
+      let fixes = List new
+      let cause input.cause
+      if: cause exists then: {
+        let names = Mirror values of: cause
+        let pairs = collect: name in: names {
+          let value = cause get: name
+          "{name}={value}"
+        }
+        let about = pairs join: "  "
+      }
+      let found = Program resolve path: input.error
+      if: found exists then: {
+        let raised = Mirror leadsTo of: found path: "Errors.Error"
+        if: raised then: {
+          let fixes = found fixes cause: cause code: input.code line: input.line
+          let said = found about cause: cause
+          if: said exists then: { let about said }
+        }
+      }
+      Ref new about: about fixes: fixes
+    }
+  }
+
+  // Does one of a failure's fixes: runs its code, on the error it's of, with its input, and answers
+  // the screen's effects, e.g. a window to add a slot in. One that commits a fix leaves the
+  // debugger to run again.
+  fixing Index.Code {
+    input {
+      // A fix, as [Errors.Error.fixes](Errors.Error.fixes) answers one: its label, code and input.
+      fix
+    }
+    output Index.List
+
+    (code)source {
+      let code = Program resolve path: input.fix.code
+      let on = Mirror owner of: code
+      let answer = code call on: on input: input.fix.input
+      answer ifAbsent: { List new }
+    }
+  }
+
+  // The theme switcher's state: the browser's theme as its renderer gets it, with the viewer's
+  // [UI.Preferences](UI.Preferences) over it, e.g. `appearance dark`, so `midnight` is `#true`, and
+  // `textSize 110`.
+  looks Index.Code {
+    output Index.Ref
+
+    (code)source {
+      let {
+        view Program resolve path: "Browser.Browser.view"
+        theme UI.Screens theme screen: view
+        appearance theme.appearance
+        sky appearance is "light"
+        midnight appearance is "dark"
+      }
+      Ref new appearance: appearance textSize: theme.textSize sky: sky midnight: midnight
+    }
+  }
+
+  // Keeps one of the viewer's [UI.Preferences](UI.Preferences), e.g. `appearance dark` for Midnight
+  // or `textSize 110`, has every screen drawn again in it, and answers the theme switcher's state.
+  prefer Index.Code {
+    input {
+      // The preference's name, e.g. `appearance`.
+      name Index.String
+      // The preference's value, e.g. `dark`.
+      value
+    }
+    output Index.Ref
+
+    (code)source {
+      UI.Preferences write name: input.name value: input.value
+      // its theme's sent again with a redraw, e.g. dark, in every window
+      let now = Time now
+      let redraw = UI.Redraw new at: now
+      UI.Renderers push type: "UI.Redraw" event: redraw
+      self looks
+    }
+  }
+
+  // Sets a value by hand in the browser's debugged run, before the step it's stopped at, in the
+  // frame shown, and answers the state that changes: the run again with it, stopped there, so the
+  // frame shows it.
+  setValue Index.Code {
+    input {
+      state Browser.Browser.view.state
+      // The name and value, as [Run.Set](Run.Set)'s `kdl`, e.g. `ownerPath "Todo.Todo"`.
+      kdl Index.String
+    }
+    output Browser.Browser.view.state
+
+    (code)source {
+      let from input.state
+      let sets = from.sets ifAbsent: { List new }
+      let set = Run.Set new step: from.step frame: from.run.frame kdl: input.kdl
+      sets add: set
+      from sets=sets setting="" setText=""
+      let moved = self debugTo: from step: from.step frame: from.run.frame
+      moved sets=sets setting="" setText=""
+    }
+  }
+
+  // Leaves the line the browser's debugged run is stopped before unrun, and answers the state that
+  // changes: the run again without it, stopped at the next step.
+  skipping Index.Code {
+    input {
+      state Browser.Browser.view.state
+    }
+    output Browser.Browser.view.state
+
+    (code)source {
+      let from input.state
+      let sets = from.sets ifAbsent: { List new }
+      let set = Run.Set new step: from.step skip: #true
+      sets add: set
+      from sets=sets
+      let moved = self debugTo: from step: from.step + 1
+      moved sets=sets
+    }
+  }
+
+  // The screen a run answered, in a list of one, or none if it answered none: a
+  // [UI.Screen](UI.Screen), or the first of an event's answers, if it's one, e.g.
+  // [UI.Screens.served](UI.Screens.served)'s for a screen's request.
+  screensOf Index.Code {
+    input {
+      // A run's answer, e.g. [Run.Replay](Run.Replay)'s.
+      answer
+    }
+    output Index.List
+
+    (code)source {
+      let screens = List new
+      let answer = input.answer
+      if: answer isNothing then: { return screens }
+      let kind = Mirror type of: answer
+      if: kind is "Index.List" then: { let answer = answer first }
+      if: answer isNothing then: { return screens }
+      try: {
+        if: answer.view exists and: answer.screen exists then: { screens add: answer }
+      }
+      catch: error {}
+      screens
+    }
+  }
+
+  // Runs the browser's failure again to its end, with the values set by hand or the code as it is
+  // now. A screen's run that answered a screen resolves the window that failed:
+  // [UI.Resolved](UI.Resolved) sends it the screen, which it draws in its failure's place, effects
+  // and all.
+  //
+  // Any other answers what it asked its renderer to do, done here, e.g. the window an action opens,
+  // as it would have only for a failure of the program the browser runs in.
+  finishing Index.Code {
+    input {
+      // The failure file.
+      file Index.String
+      // The values set by hand, each a [Run.Set](Run.Set).
+      sets Index.List Index.Optional
+    }
+    output Index.List
+
+    (code)source {
+      let whole = Run.Failure replay file: input.file sets: input.sets
+      let effects = List new
+
+      // a screen's, e.g. a preview's board opened: the window that failed drawn as it answers
+      let screens = self screensOf answer: whole.answer
+      let screen = screens.first
+      if: screen exists then: {
+        let now = Time now
+        let resolved = UI.Resolved new failure: input.file screen: screen at: now
+        UI.Renderers push type: "UI.Resolved" event: resolved
+        return effects
+      }
+
+      // an action's answer: its screen, with what it asks in its state's effects
+      let answers = whole.answer
+      if: answers exists then: {
+        try: {
+          for: answer in: answers {
+            let asked = answer.state.effects
+            if: asked exists then: {
+              for: effect in: asked {
+                effects add: effect
+              }
+            }
+          }
+        }
+        catch: error {
+          let effects = List new
+        }
+      }
+      effects
+    }
+  }
+
+  // A failure run again, stopped before a step. It answers where it is among the lines it ran, the
+  // steps either side, the step it failed at, each frame, innermost first, and what the one shown
+  // held.
+  stopAt Index.Code {
+    input {
+      // The failure file.
+      file Index.String
+      // The step to stop before, or `0` for its first line.
+      step Index.Number
+      // The frame to show, from 1, the innermost.
+      frame Index.Number Index.Optional
+      // The values set by hand, each a [Run.Set](Run.Set), which the run goes on with.
+      sets Index.List Index.Optional
+    }
+    output Browser.Stop
+
+    (code)source {
+      // every line it ran that's in a slot, so the browser can show it, up to where it failed
+      let whole = Run.Failure replay file: input.file sets: input.sets
+      let steps = select: sent in: whole.steps { sent.line exists }
+      let last = steps at: steps.length
+      // step 0 is where it failed, or its end, since that's where debugging starts
+      let at input.step
+      if: at atMost: 0 then: { let at last.step }
+
+      // its place among them, and the steps either side
+      let place 1
+      for: sent at: i in: steps {
+        if: sent.step is at then: { let place i }
+      }
+      let current = steps at: place
+      let previous = steps at: place - 1
+      let next = steps at: place + 1
+
+      // stepping over: the next line in the same code, its blocks' too, or the caller's once it
+      // returns. Stepping out: the next line in the code that called it
+      let {
+        overStep 0
+        outStep 0
+      }
+      for: sent at: i in: steps {
+        if: i atMost: place then: { next }
+        let {
+          same sent.code is current.code
+          shallower sent.depth < current.depth
+          overs same or: shallower
+          outs shallower and: { not: same }
+        }
+        if: overStep is 0 and: overs then: { let overStep sent.step }
+        if: outStep is 0 and: outs then: { let outStep sent.step }
+      }
+
+      // what each frame held, stopped before it, innermost first, and the one shown
+      let paused = Run.Failure replay file: input.file step: current.step sets: input.sets
+      let picked = input.frame ifAbsent: 1
+      let frames = collect: frame at: i in: paused.frames {
+        Ref new {
+          code frame.code
+          next frame.next
+          place i
+          selected i is picked
+        }
+      }
+      let shown = paused.frames at: picked
+      let variables = shown.variables ifAbsent: { List new }
+      let rows = shown.rows ifAbsent: { List new }
+
+      // the frame shown's code, at the last line it ran in it, e.g. the line that called the
+      // innermost
+      let code current.code
+      let line current.line
+      if: picked atLeast: 2 then: {
+        let code shown.code
+        for: sent at: i in: steps {
+          if: i atMost: place and: sent.code is shown.code then: { let line sent.line }
+        }
+      }
+
+      // how it ends now, with the code as it is and the values set by hand: the failure it
+      // recorded, another a fix led to, so one flow debugs each in turn, or none
+      let failing whole.error exists
+      let error "Ran to its end"
+      if: failing then: { let error whole.error.message }
+      let count = steps.length
+
+      // at the step it failed, in the frame that failed, its line in the palette's failed color
+      let mark ""
+      if: failing then: {
+        if: current.step is last.step and: picked is 1 then: { let mark "failed" }
+      }
+
+      // how it failed: its error, its cause, e.g. receiver=Index.String selector=local, and for a
+      // message not understood, adding it to the receiver
+      let {
+        cause whole.error.cause
+        about ""
+        fixes List new
+        failures List new
+      }
+      // what its error says about it and the fixes it offers, the error's own, e.g.
+      // Errors.TypeMismatch's, so the debugger knows no error in particular
+      if: failing then: {
+        let explained = self explain error: error cause: cause code: current.code line: current.line
+        let failure = Ref new {
+          message error
+          about explained.about
+          fixes explained.fixes
+        }
+        failures add: failure
+      }
+      Browser.Stop new {
+        step current.step
+        code
+        line
+        previous previous.step ifAbsent: current.step
+        next next.step ifAbsent: current.step
+        canBack previous exists
+        canForward next exists
+        overStep
+        outStep
+        canOver overStep isNot 0
+        canOut outStep isNot 0
+        failed last.step
+        title "Step {place} of {count}"
+        detail " · {error}"
+        frame picked
+        mark
+        failures
+        frames
+        variables
+        rows
+      }
+    }
+  }
+
+  // Moves the browser to a path, and answers the state that changes, for `let state = self go …`.
+  // It adds where it was to its history, unless it's already there or moving through its history,
+  // and drops the forward history. It opens the path's package, closes any name prompt, scrolls to
+  // the top, and clears the status and problems.
+  go Index.Code {
+    input {
+      // The browser's state, as its handlers read it, `state`.
+      state Browser.Browser.view.state
+      // The path it goes to, e.g. `Todo.Todo.toggle`.
+      to Index.String
+      // The history back, when moving through it, e.g. going back. Otherwise where it was is put at
+      // its end.
+      back Index.List Index.Optional
+      // The history forward, when moving through it. Otherwise it's left behind.
+      forward Index.List Index.Optional
+      // `#true` when its packages open are already as they should be, e.g. a package tapped open or
+      // closed.
+      toggled Index.Boolean Index.Optional
+      // `#true` to go to a code slot's whole text, not only its body.
+      whole Index.Boolean Index.Optional
+      // The line in its package to show, highlighted, e.g. `1250` for a search's match. Otherwise
+      // it's where the selection's focus is.
+      line Index.Number Index.Optional
+    }
+    output Browser.Browser.view.state
+
+    (code)source {
+      // where it was put at the end of its history back, unless it's moving through it
+      let from = input.state
+      let back = input.back
+      if: back isNothing then: {
+        let back = from.back ifAbsent: { List new }
+        if: from.path isNot input.to and: { not: from.path isEmpty }
+        then: {
+          back add: from.path
+        }
+      }
+
+      // what's there, its package open unless it's been toggled already
+      let {
+        forward input.forward ifAbsent: { List new }
+        prompt self promptFor: "" in: ""
+        selection self select path: input.to whole: input.whole
+        open from.open
+        toggled input.toggled ifAbsent: #false
+      }
+      unless: toggled then: {
+        let open = self opening open: from.open package: selection.package
+      }
+      if: open isNothing then: {
+        let open = List new
+      }
+      let shown = self show
+        path: input.to
+        open: open
+        hidden: from.hidden
+        prompt: prompt
+        back: back
+        forward: forward
+        whole: input.whole
+      let drafts = self drafts shown: shown
+
+      // a line in the package, as a line of the text shown, e.g. a match, unless it's above it,
+      // e.g. in a comment the text doesn't show
+      let {
+        line selection.focus
+        column selection.focusColumn
+      }
+      if: input.line exists then: {
+        if: selection.line exists then: {
+          let shownLine = input.line - selection.line + 1
+          if: shownLine atLeast: 1 then: {
+            let line shownLine
+            let column 0
+          }
+        }
+      }
+
+      Browser.Browser.view.state new {
+        path input.to
+        back
+        forward
+        open
+        selection
+        text selection.text ifAbsent: ""
+        prompt
+        shown
+        draft drafts.draft
+        comment drafts.comment
+        line
+        through line
+        column
+        status ""
+        problems List new
+        commenting #false
+      }
+    }
+  }
+
+  // Going back: the path last left, its history back without it, and where it is put forward.
+  previous Index.Code {
+    input {
+      back Index.List Index.Optional
+      forward Index.List Index.Optional
+      path Index.String
+    }
+
+    (code)source {
+      self history from: input.back to: input.forward path: input.path backward: #true
+    }
+  }
+
+  // Going forward: the path gone back from last, and where it is put back.
+  following Index.Code {
+    input {
+      back Index.List Index.Optional
+      forward Index.List Index.Optional
+      path Index.String
+    }
+
+    (code)source {
+      self history from: input.forward to: input.back path: input.path backward: #false
+    }
+  }
+
+  // A step through the browser's history. It takes the last path off one list and puts where it is
+  // on the other, answering `path`, `back` and `forward`. An empty list gives no path.
+  history Index.Code {
+    input {
+      from Index.List Index.Optional
+      to Index.List Index.Optional
+      path Index.String
+      backward Index.Boolean
+    }
+
+    (code)source {
+      // e.g. going back from Todo.Todo.toggle, back Todo then Todo.Todo: Todo.Todo, back Todo,
+      // and Todo.Todo.toggle put forward
+      let {
+        from input.from ifAbsent: { List new }
+        to input.to ifAbsent: { List new }
+      }
+      if: from.isEmpty then: { return Ref new }
+      let last = from at: from.length
+      let kept = select: each at: i in: from { i < from.length }
+      to add: input.path
+      if: input.backward then: {
+        return Ref new path: last back: kept forward: to
+      }
+      Ref new path: last back: to forward: kept
+    }
+  }
+
+  // The path a row up or down from the one picked, in the deepest column it's in, or the tree's,
+  // stopping at either end.
+  step Index.Code {
+    input {
+      shown Browser.Shown
+      path Index.String
+      // The rows to move by: `1` down, or `-1` up.
+      by Index.Number
+    }
+    output Index.String
+
+    (code)source {
+      // the deepest column the row picked is in, or else the tree
+      let rows input.shown.tree
+      for: column in: input.shown.columns {
+        for: row in: column.rows {
+          if: row.path is input.path then: { let rows column.rows }
+        }
+      }
+      if: rows.isEmpty then: { return "" }
+      let at 0
+      for: row at: i in: rows {
+        if: row.path is input.path then: { let at i }
+      }
+      let to = at + input.by
+      if: to < 1 then: { let to 1 }
+      if: to > rows.length then: { let to rows.length }
+      let row = rows at: to
+      row.path
+    }
+  }
+
+  // The path of the first row of the column the path picked opens, if it opens one, or the next row
+  // of the tree for a package.
+  into Index.Code {
+    input {
+      shown Browser.Shown
+      path Index.String
+    }
+    output Index.String
+
+    (code)source {
+      // a package: the tree's next row
+      let parts = input.path split: "."
+      if: parts.length is 1 then: {
+        return self step shown: input.shown path: input.path by: 1
+      }
+      let to ""
+      for: column in: input.shown.columns {
+        if: column.path is input.path and: { column.rows.first exists }
+        then: {
+          let to column.rows.first.path
+        }
+      }
+      to
+    }
+  }
+
+  // The path a column up from the path picked: its ref's or slot's, or its package's.
+  out Index.Code {
+    input {
+      path Index.String
+    }
+    output Index.String
+
+    (code)source {
+      let parts = input.path split: "."
+      if: parts.length < 2 then: { return "" }
+      let last = parts at: parts.length
+      let before = input.path split: ".{last}"
+      before.first
+    }
+  }
+
+  // Asks first before removing the row picked, if it's the ref's own and its column can be changed,
+  // or the ref picked in the tree. It answers what [confirming](Browser.Browser.confirming)
+  // answers, or nothing.
+  removing Index.Code {
+    input {
+      shown Browser.Shown
+      path Index.String
+    }
+    output Index.Ref Index.Optional
+
+    (code)source {
+      let confirm #null
+      for: column in: input.shown.columns {
+        for: row in: column.rows {
+          if: row.path is input.path and: { row.own }
+          then: {
+            let confirm = self confirming path: row.path
+              kind: row.icon
+              name: row.name
+              then: column.path
+          }
+        }
+      }
+      for: row in: input.shown.tree {
+        if: row.path is input.path and: { row.reffed }
+        then: {
+          let confirm = self confirming path: row.path
+            kind: "ref"
+            name: row.name
+            then: row.package
+        }
+      }
+      confirm
+    }
+  }
+
+  // The browser in a window of its own at a ref, asking for a new slot's name, filled in, e.g.
+  // `local`, `code`, in `Index.String`, for a message it didn't understand. Answers the screen's
+  // effects.
+  adding Index.Code {
+    input {
+      // The ref, e.g. `Index.String`.
+      adding Index.String
+      // The kind of slot to add: `slot`, `code`, `value`, …, as `promptFor` takes.
+      kind Index.String
+      // The name, filled in, e.g. `local`.
+      name Index.String
+    }
+    output Index.List
+
+    (code)source {
+      let params = Ref new {
+        path input.adding
+        adding input.kind
+        name input.name
+      }
+      List of: {
+        UI.Effect new kind: "window" screen: "Browser.Browser.view" params: params
+      }
+    }
+  }
+
+  // The browser at a path in a window of its own, as the screen's effects.
+  windowing Index.Code {
+    input {
+      path Index.String
+    }
+    output Index.List
+
+    (code)source {
+      let window = UI.Effect new {
+        kind "window"
+        screen "Browser.Browser.view"
+        params Ref new path=input.path
+      }
+      let effects = List new
+      effects add: window
+      effects
+    }
+  }
+
+  // Every ref, and each ref's own slot, whose name holds what's typed, at most 50, by name, icon
+  // and path.
+  search Index.Code {
+    input {
+      query Index.String
+    }
+    output Index.List
+
+    (code)source {
+      let found = List new
+      if: input.query.isEmpty then: { return found }
+      let refs = Program refs
+      for: ref in: refs {
+        if: found.length > 49 then: { break }
+        let refPath = Mirror path of: ref
+        let names = refPath split: "."
+        let refName = names at: 2
+        if: refName has: input.query then: {
+          let icon "ref"
+          if: Mirror leadsTo of: ref path: "Events.Event" then: { let icon "event" }
+          let refFound = Ref new name: refName path: refPath icon: icon
+          found add: refFound
+        }
+        let outline = Mirror outline of: ref
+        for: slot in: outline {
+          if: slot.name has: input.query then: {
+            let slotFound = Ref new name: slot.name path: slot.path icon: "slot"
+            found add: slotFound
+          }
+        }
+      }
+      // then every line holding it, in code, strings and comments, e.g. Committed for what
+      // shows the commit's toast
+      let lines = Program find text: input.query limit: 50
+      for: match in: lines { found add: self matchFound match: match }
+      self grouped hits: found
+    }
+  }
+
+  // Every use of a ref or slot, e.g. `Browser.Browser.save`, as
+  // [Index.Program.references](Index.Program.references) finds them, grouped as the search sheet
+  // shows them, for Find References.
+  referencing Index.Code {
+    input {
+      // The ref or slot's path, e.g. `Browser.Browser.save`.
+      path Index.String
+    }
+    output Index.List
+
+    (code)source {
+      let uses = Program references of: input.path limit: 100
+      let hits = collect: match in: uses { self matchFound match: match }
+      self grouped hits: hits
+    }
+  }
+
+  // A line found, an [Index.Match](Index.Match), as the search sheet shows it: the line without
+  // its indent, its slot, and its line in its package, so a tap opens its slot at it.
+  matchFound Index.Code {
+    input {
+      match Index.Match
+    }
+
+    (code)source {
+      let match input.match
+      let shown = match.text trimmed
+      Ref new name: shown path: match.path icon: "code" line: match.line
+    }
+  }
+
+  // Search results grouped by the ref each is in, as an editor groups a search's by file, in
+  // the order each ref's first found. Each group is its ref, its package as its detail and how
+  // many it holds as its count, and its hits, each with its slot in the ref as its detail, e.g.
+  // `state.toast`, or none for the ref itself. A match of the ref's own name is its group, not a
+  // hit in it.
+  grouped Index.Code {
+    input {
+      // The results, each with its `path`, e.g. `UI.View.state.toast`.
+      hits Index.List
+    }
+    output Index.List
+
+    (code)source {
+      let groups = List new
+      let byRef = Ref new
+      for: hit in: input.hits {
+        let names = hit.path split: "."
+        let refName = names at: 2
+        let refPath = "{names.first}.{refName}"
+        let group = byRef get: refPath
+        if: group isNothing then: {
+          let group = Ref new {
+            name refName
+            path refPath
+            icon "ref"
+            detail names.first
+            hits List new
+          }
+          Mirror put in: byRef name: refPath value: group
+          groups add: group
+        }
+        // its own name found: the group is it, e.g. an event's icon
+        if: hit.path is refPath then: {
+          unless: hit.line exists then: {
+            group icon=hit.icon
+            next
+          }
+        }
+        let inRef = hit.path after: "{refPath}."
+        if: hit.path is refPath then: { let inRef "" }
+        hit detail=inRef
+        group.hits add: hit
+      }
+      for: group in: groups {
+        group count=group.hits.length
+      }
+      groups
+    }
+  }
+
+  // The program's packages, each opening to its refs, each with its icon, the one picked marked,
+  // and whether a tap opens or closes it.
+  tree Index.Code {
+    input {
+      // The packages open, e.g. `Todo`.
+      open Index.List Index.Optional
+      // The path picked, e.g. `Todo.Todo.toggle`.
+      path Index.String
+    }
+    output Index.List
+
+    (code)source {
+      // a package's row and a ref's each have the other's menu items as none
+      let {
+        rows List new
+        none List new
+        packages Program packages
+      }
+      for: pkg in: packages {
+        let {
+          isOpen self has list: input.open item: pkg.name
+          disclosure "closed"
+          selected input.path is pkg.name
+        }
+        if: isOpen then: { let disclosure "open" }
+        let row = Ref new {
+          name pkg.name
+          path pkg.name
+          package pkg.name
+          icon "package"
+          disclosure
+          selected
+          toggles #true
+          inset 0
+          style "group"
+          packaged #true
+          reffed #false
+        }
+        rows add: row
+        unless: isOpen then: { next }
+
+        let refs = Program refs package: pkg.name
+        for: ref in: refs {
+          let {
+            refPath Mirror path of: ref
+            selected input.path is refPath or: { input.path startsWith: "{refPath}." }
+            icon "ref"
+          }
+          if: Mirror leadsTo of: ref path: "Events.Event" then: { let icon "event" }
+          let row = Ref new {
+            name refPath after: "{pkg.name}."
+            path refPath
+            package pkg.name
+            icon
+            selected
+            toggles #false
+            inset 20
+            style "entry"
+            reffed #true
+            packaged #false
+          }
+          rows add: row
+        }
+      }
+      rows
+    }
+  }
+
+  // The packages open, with one opened, or closed if it was open.
+  toggle Index.Code {
+    input {
+      open Index.List Index.Optional
+      // The package to toggle, e.g. `Todo`.
+      package Index.String
+    }
+    output Index.List
+
+    (code)source {
+      let was = self has list: input.open item: input.package
+      let open = List new
+      if: input.open exists then: {
+        let open = select: each in: input.open { each isNot input.package }
+      }
+      unless: was then: { open add: input.package }
+      open
+    }
+  }
+
+  // The packages open, with one opened, if it isn't.
+  opening Index.Code {
+    input {
+      open Index.List Index.Optional
+      // The package to open, e.g. `Todo`.
+      package Index.String Index.Optional
+    }
+    output Index.List
+
+    (code)source {
+      let open = input.open ifAbsent: { List new }
+      if: input.package exists then: {
+        unless: open has: input.package then: { open add: input.package }
+      }
+      open
+    }
+  }
+
+  // The path a link's picker links to on Enter. It's the path typed, if it leads somewhere, e.g.
+  // `Browser.Theme`, else the first match, or empty for neither.
+  linkingTo Index.Code {
+    input {
+      // What's typed, e.g. `Theme` or `Browser.Theme`.
+      name Index.String
+      // The matches, each with its path, as [Browser.Browser.search](Browser.Browser.search)
+      // answers them.
+      matches Index.List Index.Optional
+    }
+    output Index.String
+
+    (code)source {
+      let typed = Program resolve path: input.name
+      if: typed exists then: { return input.name }
+      let first = input.matches.first
+      if: first isNothing then: { return "" }
+      first.path
+    }
+  }
+
+  // The problems of a failed commit, each a line to show as text, e.g.
+  // `@indexes/core/browser:2325:2 Errors.KdlInvalid A node can only have one children block`. They
+  // come from `Errors.Invalid`, whose cause is a list of them, or from a cause's `problems`, or
+  // there are none.
+  problems Index.Code {
+    input {
+      // The error a commit failed with, as `try:`'s `catch:` has it, an [Index.Error](Index.Error)
+      // with its cause.
+      of
+    }
+    output Index.List
+
+    (code)source {
+      let listed = List new
+      let cause input.of.cause
+      if: cause exists then: {
+        let type = Mirror type of: cause
+        if: type is "Index.List" then: {
+          let listed cause
+        }
+        else: {
+          let held = cause get: "problems"
+          if: held exists then: {
+            let listed held
+          }
+        }
+      }
+
+      // e.g. its path, line and column, then its error, the node, its message, and the link or
+      // annotation it's about
+      let keys = "error node message link annotation" split: " "
+      collect: problem in: listed {
+        let where = problem.path ifAbsent: ""
+        if: problem.line exists then: {
+          let where "{where}:{problem.line}"
+        }
+        if: problem.column exists then: {
+          let where "{where}:{problem.column}"
+        }
+        let words = List new
+        words add: where
+        for: key in: keys {
+          let value = problem get: key
+          if: value exists then: {
+            words add: "{value}"
+          }
+        }
+        let text = words join: " "
+        Ref new text=text
+      }
+    }
+  }
+
+  // `#true` when a list holds an item, e.g. a package open, or a link hidden.
+  has Index.Code {
+    input {
+      list Index.List Index.Optional
+      item Index.Optional
+    }
+    output Index.Boolean
+
+    (code)source {
+      if: input.list isNothing then: { return #false }
+      input.list has: input.item
+    }
+  }
+
+  // A code slot's input and output on one line. Each input has its name and type, with `?` for
+  // optional, e.g. `(id Number, due Time?) → Todo`. An input that's a type shows as `(Failed)`. A
+  // screen's state is its input, e.g. `(draft String, todos Todo.open)`. A slot with neither is
+  // empty.
+  signature Index.Code {
+    input {
+      // The code slot, e.g. `Todo.Todo.toggle`.
+      of
+    }
+    output Index.String
+
+    (code)source {
+      let {
+        code input.of
+        ownSlots Mirror slots of: code
+        shown ""
+        takes #false
+      }
+      // its input, or a screen's state, e.g. Todo.Todo.view's, shown as its input
+      if: ownSlots has: "input" then: {
+        let takes #true
+        let given = code get: "input"
+      }
+      if: ownSlots has: "state" then: {
+        let takes #true
+        let given = code get: "state"
+      }
+      if: takes then: {
+        // a type, e.g. input Run.Failed, or its own slots, e.g. input { id Index.Number }
+        let listed = self typeName of: given
+        if: listed.isEmpty then: {
+          let names = Mirror slots of: given
+          let inputs = collect: name in: names {
+            let slot = given get: name
+            // a value given, e.g. order_by=due on a call bound to its input, or a slot, typed
+            let typed "{name}={slot}"
+            let where = Mirror path of: slot
+            if: where exists then: {
+              let type = self typeName of: slot
+              let typed "{name} {type}"
+              if: type.isEmpty then: { let typed name }
+              if: type is "?" then: { let typed "{name}?" }
+            }
+            typed
+          }
+          let listed = inputs join: ", "
+        }
+        let shown "({listed})"
+      }
+      if: ownSlots has: "output" then: {
+        let made = code get: "output"
+        let type = self typeName of: made
+        if: shown.isEmpty then: {
+          let shown "→ {type}"
+        }
+        else: {
+          let shown "{shown} → {type}"
+        }
+      }
+      shown
+    }
+  }
+
+  // A slot's type, short. It's the slot's first link except [Index.Optional](Index.Optional),
+  // without its package, with `?` after it if the slot is optional, e.g. `Number?` for
+  // `Index.Number Index.Optional`, or `Browser.view.state` for `Browser.Browser.view.state`. A slot
+  // with no links has nothing.
+  typeName Index.Code {
+    input {
+      // The slot, e.g. an input's.
+      of
+    }
+    output Index.String
+
+    (code)source {
+      let {
+        links Mirror links of: input.of
+        type ""
+        optional ""
+      }
+      for: link in: links {
+        if: link is "Index.Optional" then: {
+          let optional "?"
+          next
+        }
+        // its path without its package, e.g. Number for Index.Number, or Todo.open for Todo.Todo.open
+        if: type.isEmpty then: {
+          let names = link split: "."
+          let linkPackage names.first
+          let type = link after: "{linkPackage}."
+        }
+      }
+      "{type}{optional}"
+    }
+  }
+
+  // The selection for a path: a package's whole text, or a ref's slots and a ref's or slot's text,
+  // comment and links.
+  select Index.Code {
+    input {
+      // The path to select, e.g. `Todo.Todo.toggle`, `Todo.Todo`, or `Todo`.
+      path Index.String
+      // `#true` to show a code slot's or screen's whole text, its header too, not only its body.
+      whole Index.Boolean Index.Optional
+    }
+    output Browser.Selection
+
+    (code)source {
+      let {
+        parts input.path split: "."
+        packageName parts.first
+        refName parts at: 2
+        module ""
+        packages Program packages
+      }
+
+      // its package's module and text
+      for: pkg in: packages {
+        if: pkg.name is packageName then: { let module pkg.module }
+      }
+
+      // a path to no package, e.g. one renamed since, shows nothing
+      if: module.isEmpty then: { return }
+      let whole = Store read module: module
+      let base = whole sha256
+
+      // a ref's slots, and a ref's or slot's own text, comment and links, or else its package's
+      let {
+        text whole
+        firstLine 1
+        body #false
+        wanted input.whole ifAbsent: #false
+        comment ""
+        slots List new
+        links List new
+        sourcePath input.path
+        property ""
+        focus 0
+        focusColumn 0
+      }
+      if: refName exists then: {
+        let ref = Program resolve path: "{packageName}.{refName}"
+        // a ref just made, which this run, still seeing the program as it was, can't find yet:
+        // nothing to show, so the redraw its commit brings fills its text in
+        if: ref isNothing then: {
+          return Browser.Selection new {
+            path input.path
+            package packageName
+            module
+            base
+            text ""
+            line 1
+            comment ""
+            slots
+            links
+            body #false
+            whole wanted
+            focus 0
+            focusColumn 0
+          }
+        }
+        let outline = Mirror outline of: ref
+        let slots = collect: row in: outline {
+          let selected = row.path is input.path or: { input.path startsWith: "{row.path}." }
+          let summary row.value
+          if: row.links exists then: {
+            let summary = row.links join: " "
+          }
+          row selected=selected summary=summary
+        }
+        let target = Program resolve path: input.path
+        // a value written as a property, e.g. blue's default="0", which resolves to nothing, has no
+        // text of its own: it's shown and edited in its slot's, e.g. Wavechi.Order.blue's
+        let placed = Mirror line of: target
+        if: placed isNothing then: {
+          let pieces = input.path split: "."
+          let property = pieces at: pieces.length
+          let sourcePath pieces.first
+          for: piece at: k in: pieces {
+            if: k > 1 and: { k < pieces.length }
+            then: {
+              let sourcePath "{sourcePath}.{piece}"
+            }
+          }
+          let target = Program resolve path: sourcePath
+        }
+        if: target exists then: {
+          let text = Mirror source of: target
+          let firstLine = Mirror line of: target
+          let comment = Mirror comment of: target
+          let links = Mirror links of: target
+          // code or a screen: only its body, the lines inside its braces, unless it's asked for whole
+          unless: wanted then: {
+            let inside = Mirror body of: target
+            if: inside exists then: {
+              let text inside.text
+              let firstLine inside.line
+              let body #true
+            }
+          }
+          // a property's line in its slot's text, the cursor at the end of its value, e.g. at the
+          // end of default=0 in blue Index.Number default=0
+          unless: property.isEmpty then: {
+            let lines = text split: "\n"
+            for: each at: k in: lines {
+              let pieces = each split: " {property}="
+              if: pieces.length > 1 and: { focus is 0 }
+              then: {
+                let rest = pieces at: 2
+                let words = rest split: " "
+                let value words.first
+                let before pieces.first
+                let focus k
+                let focusColumn = before.length + property.length + value.length + 3
+              }
+            }
+          }
+        }
+      }
+      Browser.Selection new {
+        path sourcePath
+        package packageName
+        module
+        base
+        text
+        line firstLine
+        comment
+        slots
+        links
+        body
+        whole wanted
+        focus
+        focusColumn
+      }
+    }
+  }
+
+  // The text to commit: a ref's or slot's edited text in place of its own in its package's text, or
+  // a package's whole text.
+  compose Index.Code {
+    input {
+      selection Browser.Selection
+      // The edited text.
+      text Index.String
+    }
+    output Index.String
+
+    (code)source {
+      let target = Program resolve path: input.selection.path
+      if: target isNothing then: { return input.text }
+      if: input.selection.body then: {
+        return Mirror replaceBody of: target text: input.text
+      }
+      Mirror replace of: target text: input.text
+    }
+  }
+  openProjectSwitcher Index.Code {
+    (code)source {
+      // open project switcher
+      let window = UI.Effect new {
+        kind "window"
+        program "launcher"
+        screen "Launcher.ProjectSwitcher.view"
+        params Ref new
+        width 360
+        height 480
+      }
+
+      let effects = List new
+      effects add: window
+      effects
+    }
+  }
+}
+
+// The view of a path in the browser, as [Browser.Browser.show](Browser.Browser.show) answers it.
+Shown Index.Ref {
+  // The window's title, its package and ref, e.g. `CareHub - JotForm`.
+  title Index.String
+  // The rest of its path, dimmed after its title, e.g. `.evt_http.handler`.
+  detail Index.String
+  // The icon, by what's picked last's kind, e.g. `event`.
+  icon Index.String
+  // The packages, and the refs of those open.
+  tree Index.List
+  // The columns, each a [Browser.Column](Browser.Column).
+  columns Index.List
+  // Code's editor, if code's picked last, or its source, asked for whole.
+  editor Index.Ref Index.Optional
+  // A value, if one's picked last.
+  value Index.Ref Index.Optional
+  // A [Browser.About](Browser.About), if a package, ref or slot is picked last.
+  about Browser.About Index.Optional
+  // The prompt for a new ref's name, beside the tree, while one's asked for.
+  refPrompt Browser.NamePrompt Index.Optional
+  // The deepest column that can change, what the toolbar and Enter add to, e.g. `Todo.Todo`, or
+  // empty.
+  target Index.String
+  // The path the toolbar and `mod+k` link to: what's picked, if it's its ref's own, e.g.
+  // `Todo.Todo.view.theme`, else the deepest column that can change, or empty.
+  linkTo Index.String
+  // `#true` when there's a column to add to.
+  canAdd Index.Boolean
+  // The package picked, to add a ref to, or nothing if a ref or slot is picked.
+  refAdd Index.String Index.Optional
+  // The deepest column that can change, to add a slot or link to, or nothing if a package is
+  // picked or nothing can change.
+  slotAdd Index.String Index.Optional
+  // `#true` when what's picked is a ref's own, to remove.
+  canRemove Index.Boolean
+  canBack Index.Boolean
+  canForward Index.Boolean
+}
+
+// The field asking for a name in the browser: a new slot's, link's or ref's, or a slot's new name.
+NamePrompt Index.Ref {
+  // The ref or slot it's in, or the package, for a ref.
+  in Index.String
+  // The kind of name it asks for: `slot`, `event`, `code`, `ui` for a view, `value`, `link`,
+  // `rename`, `ref` or `eventRef`.
+  kind Index.String
+  // The name being changed, for `rename`.
+  old Index.String
+  // The kind of what's being renamed, e.g. `value`.
+  of Index.String
+  // The text the field shows while it's empty.
+  placeholder Index.String
+}
+
+// A Miller column: a ref's or slot's rows, and its links in a well.
+Column Index.Ref {
+  // The path its width is kept under.
+  key Index.String
+  // The column's path, e.g. `UI.Tap`.
+  path Index.String
+  // The column's name, e.g. `Tap`.
+  name Index.String
+  // The icon of its kind, e.g. `ref`.
+  icon Index.String
+  // The package the column is in, e.g. `UI`.
+  package Index.String
+  // Each slot: its name, path, icon, detail, count, and whether it's picked or inherited.
+  rows Index.List
+  // Its links, shown in a well at its foot, if it has any.
+  links Index.List
+  // `#true` if it's declared here, so slots and links can be added to it and its own changed.
+  editable Index.Boolean
+  // The prompt for a name in it, while one's asked for.
+  prompt Browser.NamePrompt Index.Optional
+  // The prompt for what's being linked, if it's this column or a value in it, for the link's
+  // picker at its foot.
+  linking Browser.NamePrompt Index.Optional
+  // `#true` when one of its rows is picked, so it slides over the column before it, leaving the
+  // room to what's picked, e.g. code.
+  stacked Index.Boolean
+}
+
+// What's picked last's comment, and what links it.
+About Index.Ref {
+  // The path, e.g. `Todo.Todo`, or `Todo` for a package.
+  path Index.String
+  // The comment, or empty.
+  comment Index.String
+  // The number of refs that link it.
+  count Index.Number
+  // Each ref linking it: its name, path, package and icon.
+  linkedBy Index.List
+  // `#true` for a ref or slot, which refs link, and `#false` for a package, so its Linked by shows
+  // only where there's one.
+  linkable Index.Boolean
+}
+
+// The browser's edits. Each is a change to one ref's or slot's node in its package's text, and the
+// rest stays as it's written. Each commits against the hash of the text it was made from. A commit
+// that's refused raises its problems, e.g. a slot named twice.
+Edit Index.Ref {
+  // A new slot in a ref or slot, by kind. `slot` is a slot of its own. `event` links
+  // [Events.Event](Events.Event). `code` has a source to write. `ui` is a view, a screen that links
+  // [UI.View](UI.View) with a state and a layout, and its name is its title. `value` is an empty
+  // one.
+  add Index.Code {
+    input {
+      // The ref or slot it goes in, e.g. `Todo.Todo`.
+      in Index.String
+      // The new slot's name, e.g. `due`.
+      name Index.String
+      // The kind of slot: `slot`, `event`, `code`, `ui` or `value`.
+      kind Index.String
+    }
+
+    (code)source {
+      let owner = Program resolve path: input.in
+      if: input.kind is "value" then: {
+        let text = Mirror set of: owner name: input.name value: ""
+        return self commit of: owner text: text
+      }
+      let node input.name
+      if: input.kind is "event" then: {
+        let node "{input.name} Events.Event"
+      }
+      if: input.kind is "code" then: {
+        let node "{input.name} Index.Code {\n  (code)source {\n  }\n}"
+      }
+      if: input.kind is "ui" then: {
+        let node "{input.name} UI.View {\n  state {\n  }\n\n  (ui)layout {\n    title \"{input.name}\"\n  }\n}"
+      }
+      let text = Mirror insert in: owner text: node
+      self commit of: owner text: text
+    }
+  }
+
+  // A slot renamed where it's declared, or a value, a property of its ref's node.
+  rename Index.Code {
+    input {
+      // The path to rename, e.g. `Todo.Todo.title`.
+      path Index.String
+      // The new name, e.g. `heading`.
+      name Index.String
+      // The kind of what's renamed, e.g. `value`.
+      kind Index.String
+    }
+
+    (code)source {
+      if: input.kind is "value" then: {
+        let owner = self owner path: input.path
+        let old = self last path: input.path
+        let text = Mirror rename of: owner name: input.name property: old
+        return self commit of: owner text: text
+      }
+      let target = Program resolve path: input.path
+      let text = Mirror rename of: target name: input.name
+      self commit of: target text: text
+    }
+  }
+
+  // A slot or ref removed where it's declared, or a value taken off its ref's node.
+  remove Index.Code {
+    input {
+      // The path to remove, e.g. `Todo.Todo.title`.
+      path Index.String
+      // The kind of what's removed, e.g. `value`.
+      kind Index.String
+    }
+
+    (code)source {
+      if: input.kind is "value" then: {
+        let owner = self owner path: input.path
+        let name = self last path: input.path
+        let text = Mirror set of: owner name: name
+        return self commit of: owner text: text
+      }
+      let target = Program resolve path: input.path
+      let text = Mirror remove of: target
+      self commit of: target text: text
+    }
+  }
+
+  // Adds a link to a ref or slot, after those it has, e.g. `Index.Optional`. Adding one to a value
+  // makes the value a slot that links it, e.g. `theme=Browser.Theme` as `theme Browser.Theme`.
+  link Index.Code {
+    input {
+      // The ref or slot to link from, e.g. `Todo.Todo.title`.
+      path Index.String
+      // The link to add, e.g. `Index.Optional`.
+      link Index.String
+    }
+
+    (code)source {
+      let target = Program resolve path: input.path
+      // a value, which has no path of its own, e.g. Todo.Todo.view.theme: a property of its
+      // owner's node, made a slot of its own linking the link in its place
+      let where = Mirror path of: target
+      if: where isNothing then: {
+        let {
+          parts input.path split: "."
+          name parts at: parts.length
+          ownerParts select: part at: i in: parts { i < parts.length }
+          ownerPath ownerParts join: "."
+          owner Program resolve path: ownerPath
+          linked List new
+        }
+        linked add: input.link
+        let text = Mirror set of: owner name: name links: linked
+        return self commit of: owner text: text
+      }
+      let links = Mirror links of: target
+      links add: input.link
+      let text = Mirror relink of: target links: links
+      self commit of: target text: text
+    }
+  }
+
+  // A link taken off a ref or slot.
+  unlink Index.Code {
+    input {
+      // The ref or slot to unlink from, e.g. `Todo.Todo.title`.
+      path Index.String
+      // The link to take off, e.g. `Index.Optional`.
+      link Index.String
+    }
+
+    (code)source {
+      let target = Program resolve path: input.path
+      let had = Mirror links of: target
+      let links = select: each in: had { each isNot input.link }
+      let text = Mirror relink of: target links: links
+      self commit of: target text: text
+    }
+  }
+
+  // A new ref at a package's end: a ref, or an event type, linking [Events.Event](Events.Event).
+  newRef Index.Code {
+    input {
+      // The package to add to, e.g. `Todo`.
+      package Index.String
+      // The ref's name, e.g. `Note`.
+      name Index.String
+      // The kind of ref, `ref` or `event`.
+      kind Index.String
+    }
+
+    (code)source {
+      let node "{input.name} Index.Ref"
+      if: input.kind is "event" then: {
+        let node "{input.name} Events.Event"
+      }
+      let text = Program append package: input.package text: node
+      let module ""
+      let packages = Program packages
+      for: pkg in: packages {
+        if: pkg.name is input.package then: { let module pkg.module }
+      }
+      self commitModule module: module text: text
+    }
+  }
+
+  // A ref's or slot's package's new text, committed.
+  commit Index.Code {
+    input {
+      // The ref or slot it was changed in.
+      of
+      // Its package's new text.
+      text Index.String
+    }
+
+    (code)source {
+      let module = Mirror module of: input.of
+      self commitModule module: module text: input.text
+    }
+  }
+
+  // A package's new text, committed against the hash of the text it has now.
+  commitModule Index.Code {
+    input {
+      // The module to commit, e.g. `example/todo.kdl`.
+      module Index.String
+      text Index.String
+    }
+
+    (code)source {
+      let whole = Store read module: input.module
+      let base = whole sha256
+      Program commit module: input.module text: input.text base: base
+    }
+  }
+
+  // The path of what a path's last part is in, e.g. `Todo.Todo` for `Todo.Todo.title`, as the ref
+  // or slot it resolves to.
+  owner Index.Code {
+    input {
+      path Index.String
+    }
+
+    (code)source {
+      let last = self last path: input.path
+      let before = input.path split: ".{last}"
+      let ownerPath = before first
+      Program resolve path: ownerPath
+    }
+  }
+
+  // A path's last part, e.g. `title` for `Todo.Todo.title`.
+  last Index.Code {
+    input {
+      path Index.String
+    }
+    output Index.String
+
+    (code)source {
+      let parts = input.path split: "."
+      parts at: parts.length
+    }
+  }
+}
+
+// The place the browser's debugger has stopped a failure's run, as
+// [Browser.Browser.stopAt](Browser.Browser.stopAt) answers it.
+Stop Index.Ref {
+  // The step it's stopped before.
+  step Index.Number
+  // The code the frame shown runs, e.g. `Wavechi.Order.cards`.
+  code Index.String
+  // The code's line in its package.
+  line Index.Number
+  // The step before, or this one at the first.
+  previous Index.Number
+  // The step after, or this one at the last.
+  next Index.Number
+  canBack Index.Boolean
+  canForward Index.Boolean
+  // The step that stepping over goes to: the next line in the same code, or its caller's once it
+  // returns, or `0` if there's none.
+  overStep Index.Number
+  // The step that stepping out goes to: the next line in the code that called it, or `0` if there's
+  // none.
+  outStep Index.Number
+  canOver Index.Boolean
+  canOut Index.Boolean
+  // The step it failed at.
+  failed Index.Number
+  // The title of the stop, e.g. `Step 14 of 32`.
+  title Index.String
+  // The error, shown after the title, e.g. `· Errors.MessageNotUnderstood`.
+  detail Index.String
+  // The frame shown, from 1, the innermost.
+  frame Index.Number
+  // The palette's color its line is highlighted in: `failed` at the step and frame that failed,
+  // else none, the `selected` color.
+  mark Index.String
+  // The failure of the run, in a list of one, or none if the file recorded no error: its message,
+  // its cause as text, e.g. `Index.String doesn't understand local`, and slots to add that could
+  // fix it, each its receiver and selector.
+  failures Index.List
+  // Each frame, innermost first, with its code, the line it runs next, its place from 1, and
+  // whether it's the one shown.
+  frames Index.List
+  // The variables the frame shown held, each its name, its value on a line, and its `kdl`.
+  variables Index.List
+  // The tree of what the frame shown held, as [Run.Paused](Run.Paused)'s `rows`.
+  rows Index.List
+}
+
+// A value as KDL, in a window of its own, e.g. a debugged run's variable, a list of five orders
+// shown whole.
+Viewer Index.Ref {
+  view UI.View theme=Browser.Theme {
+    state {
+      // The failure file its run is from.
+      file Index.String default=""
+      // The step it's stopped before.
+      step Index.Number default=0
+      // The frame, from 1, the innermost.
+      frame Index.Number default=1
+      // The variable, e.g. `orders`.
+      name Index.String default=""
+      // The values set by hand in the run, each a [Run.Set](Run.Set).
+      sets Index.List
+      text Index.String default=""
+    }
+
+    (ui)layout {
+      on-load {
+        let text = Browser.Viewer kdl file: file step: step frame: frame name: name sets: sets
+      }
+      toolbar {
+        title name icon="value"
+      }
+      code text
+    }
+  }
+
+  // A debugged run's variable as KDL, stopped before a step, in a frame.
+  kdl Index.Code {
+    input {
+      file Index.String
+      step Index.Number
+      frame Index.Number
+      name Index.String
+      sets Index.List Index.Optional
+    }
+    output Index.String
+
+    (code)source {
+      let paused = Run.Failure replay file: input.file step: input.step sets: input.sets
+      let frame = paused.frames at: input.frame
+      let variables = frame.variables ifAbsent: { List new }
+      let found = select: variable in: variables { variable.name is input.name }
+      let variable = found.first
+      variable.kdl ifAbsent: "// {input.name} isn't held at this step"
+    }
+  }
+
+  // A variable's viewer in a window of its own, as the screen's effects.
+  opening Index.Code {
+    input {
+      file Index.String
+      step Index.Number
+      frame Index.Number Index.Optional
+      name Index.String
+      sets Index.List Index.Optional
+    }
+    output Index.List
+
+    (code)source {
+      let params = Ref new {
+        file input.file
+        step input.step
+        frame input.frame ifAbsent: 1
+        name input.name
+        sets input.sets
+      }
+      List of: {
+        UI.Effect new kind: "window" screen: "Browser.Viewer.view" params: params
+      }
+    }
+  }
+}
+
+// A screen previewed in a window of its own, opened by a view's eye in the browser, e.g.
+// `Todo.Todo.view`. The screen runs as it does anywhere, with its own state and actions.
+//
+// It opens at the smallest device its view's made for, e.g. `device=phone` for
+// `Wavechi.Order.board`, or with none, fitting it, as small as it can be, e.g. a fragment's few
+// parts. Its toolbar picks another size: a phone's, a tablet's or a desktop's, which resizes the
+// window to it. At a device's size, the screen's drawn at that size, scaled down to fit if the
+// window's smaller, e.g. an iPad's on a laptop.
+Preview Index.Ref {
+  view UI.View theme=Browser.Theme {
+    state {
+      // The screen previewed, e.g. `Todo.Todo.view`.
+      screen Index.String default=""
+      // The size it's drawn for, e.g. `iPhone`, or `Fit`, its own.
+      device Index.String default="Fit"
+      // The device's width in points, or `0` to fill the window.
+      width Index.Number default=0
+      // The device's height in points, or `0` to fill the window.
+      height Index.Number default=0
+      // `#true` when its window fits the screen once it's drawn, or is opened at a device's size,
+      // its view's own.
+      fits Index.Boolean default=#true
+      // The screen's path without its package, its title, e.g. `Order.board`.
+      name Index.String default=""
+    }
+
+    (ui)layout {
+      // icons, so its toolbar fits a window as small as what it shows, or a phone's; its title
+      // alone, since its window's shape says the device, and its icons' tooltips
+      toolbar {
+        title name icon="view"
+        button "" icon="fit" tooltip="Fit what it shows" {
+          on-tap {
+            let {
+              device "Fit"
+              width 0
+              height 0
+            }
+            let effects = self resizing
+          }
+        }
+        // each a device's size, as size of: answers it
+        button "" icon="phone" tooltip="iPhone, 393 × 852" {
+          on-tap {
+            let size = self size of: "phone"
+            let {
+              device size.device
+              width size.width
+              height size.height
+            }
+            let effects = self resizing width: width height: height
+          }
+        }
+        button "" icon="tablet" tooltip="iPad, 834 × 1194" {
+          on-tap {
+            let size = self size of: "tablet"
+            let {
+              device size.device
+              width size.width
+              height size.height
+            }
+            let effects = self resizing width: width height: height
+          }
+        }
+        button "" icon="desktop" tooltip="Desktop, 1280 × 800, or the window's size" {
+          on-tap {
+            let {
+              device "Desktop"
+              width 0
+              height 0
+            }
+            let effects = self resizing width: 1280 height: 800
+          }
+        }
+      }
+      screen screen width=width height=height fits=fits
+
+      // short, so its title and icons fit a phone's width
+      on-load {
+        let pieces = screen split: "."
+        let name = screen after: "{pieces.first}."
+      }
+    }
+  }
+
+  // A screen's preview in a window of its own, as the screen's effects, e.g. the browser's eye on
+  // `Todo.Todo.view`. It opens at the smallest device the screen's made for, its view's `device`,
+  // or with none, fitting what it shows.
+  opening Index.Code {
+    input {
+      // The screen to preview, e.g. `Todo.Todo.view`.
+      screen Index.String
+    }
+    output Index.List
+
+    (code)source {
+      // its device, a name, e.g. device=phone; UI.View's own is a slot, which names none
+      let view = Program resolve path: input.screen
+      let own view.device
+      let made ""
+      if: own exists then: {
+        let ownType = Mirror type of: own
+        if: ownType is "Index.String" then: { let made own }
+      }
+      let window = UI.Effect new kind: "window" screen: "Browser.Preview.view"
+      unless: made.isEmpty then: {
+        let size = self size of: made
+        let params = Ref new screen: input.screen device: size.device width: size.width height: size.height fits: #false
+        window params=params width=size.width height=size.height
+      }
+      if: made.isEmpty then: {
+        let params = Ref new screen: input.screen
+        window params=params fit=#true
+      }
+      List of: window
+    }
+  }
+
+  // A device's name and size in points, portrait, by its kind: `phone` an iPhone 15's, `tablet` an
+  // 11-inch iPad's, `desktop` a laptop's.
+  size Index.Code {
+    input {
+      // The kind of device: `phone`, `tablet` or `desktop`.
+      of Index.String
+    }
+
+    (code)source {
+      if: input.of is "phone" then: { return Ref new device: "iPhone" width: 393 height: 852 }
+      if: input.of is "tablet" then: { return Ref new device: "iPad" width: 834 height: 1194 }
+      Ref new device: "Desktop" width: 1280 height: 800
+    }
+  }
+
+  // The preview's window resized to a device's size, or with none, fitting what it shows, as the
+  // screen's effects.
+  resizing Index.Code {
+    input {
+      width Index.Number Index.Optional
+      height Index.Number Index.Optional
+    }
+    output Index.List
+
+    (code)source {
+      List of: {
+        UI.Effect new
+      	kind: "resize"
+      	width: input.width
+      	height: input.height
+      }
+    }
+  }
+}
+
+// The browser's look, which is Sky in light, and in dark a deep navy. Its panes are flush with a
+// line between them, as Miller columns in a data platform's side panels, set in Lexend, with its
+// code in JetBrains Mono. Every corner is square.
+Theme UI.Theme appearance="light" font="Lexend" monospace="JetBrains Mono" size=14 radius="0" {
+  styles {
+    // The style of panes flush and square with a line between them, the columns' gap `0`, and its
+    // details and counts a size down.
+    card UI.Style background=surface radius="0" padding=8 {
+      // The style of a pane stacked over the one before it, with a shadow at its edge.
+      stacked UI.Style shadow=#true
+    }
+    // The style of an entry across the whole column, into the pane's padding, its selection too.
+    entry UI.Style padding=4 bleed=8 radius="0" weight=light {
+      selected UI.Style background=selected
+    }
+    // The style of a debugger's call stack and variables, a size down and close together, as an
+    // editor's.
+    debugger UI.Style padding=2 bleed=8 radius="0" size=12 weight=regular {
+      selected UI.Style background=selected
+      hovered UI.Style background=well
+    }
+    group UI.Style weight=regular padding=4 bleed=8 radius="0" {
+      selected UI.Style background=selected
+    }
+    // The style of a column's links at its foot, across the whole column, into the pane's padding.
+    well UI.Style background=well radius="0" padding=4 bleed=8 size=13
+    detail UI.Style color=muted size=13
+    signature UI.Style font=monospace color=muted size=12
+    count UI.Style color=muted size=11
+    // The style of what's picked's comment, in the entries' light weight, not the screen's regular.
+    aside UI.Style padding=12 gap=12 weight=light
+    // The style of the columns. A stacked pane leaves 40 points of the one under it showing,
+    // sliding over it in a quarter second, easing out, and a pane that's new fades in.
+    columns UI.Style gap=0 peek=40 hoverPeek=120 duration=250 easing="ease-out" motion="slide"
+    // The style of the screen, flush to the window's edges, so the panes' lines reach the toolbar.
+    screen UI.Style padding=0
+    failure UI.Style background=failed radius="0" padding=10 {
+      macos UI.Style radius=0 padding=10
+    }
+    failureTitle UI.Style color=failedText weight=semibold
+    // The style of code, flush with its pane, with no line around it, as the pane's own.
+    code UI.Style line="" radius="0"
+  }
+
+  // The colors of code, less blue than [UI.Theme](UI.Theme)'s: names in its text's color and
+  // strings warm, keeping the dark blue of `let` and `if:`, and paths, e.g. a call stack's frames,
+  // green.
+  code {
+    string light="#a3501a" dark="#ce9178"
+    bound light="#1c2b33" dark="#d7dee7"
+    path light="#1a7f37" dark="#6cc788"
+  }
+
+  palette {
+    // The color of text. In dark, the palette is the navy of a data platform's side panels, its
+    // lines a grey-blue, its links its blue.
+    text light="#1c2b33" dark="#e3eaf0"
+    muted light="#6b7880" dark="6C8091"
+    accent light="#175efa" dark="#ffffff"
+    selected light="#cde8fa" dark="#344C66"
+    background light="#e8eef3" dark="#101010"
+    surface light="#ffffff" dark="#131D2B"
+    well light="#eef3f7" dark="#1c2739"
+    line light="#e2e7eb" dark="#242C33"
+    // The color of the bar, white, with black text, in light and dark.
+    bar light="#ffffff" dark="#ffffff"
+    barText light="#000000" dark="#000000"
+    frame light="#a9d8f7" dark="#394e62"
+    failed light="#fbe0dd" dark="#4a2023"
+    failedText light="#b3261e" dark="#ff8a80"
+  }
+}

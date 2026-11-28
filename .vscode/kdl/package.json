@@ -1,0 +1,27 @@
+{
+  "name": "backstep-kdl",
+  "displayName": "Backstep KDL",
+  "description": "KDL highlighting for Backstep packages, as the browser's code part highlights it",
+  "version": "0.0.1",
+  "publisher": "backstep",
+  "license": "UNLICENSED",
+  "engines": { "vscode": "^1.80.0" },
+  "categories": ["Programming Languages"],
+  "contributes": {
+    "languages": [
+      {
+        "id": "kdl",
+        "aliases": ["KDL", "kdl"],
+        "extensions": [".kdl"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "kdl",
+        "scopeName": "source.kdl",
+        "path": "./syntaxes/kdl.tmLanguage.json"
+      }
+    ]
+  }
+}

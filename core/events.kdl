@@ -1,0 +1,102 @@
+// The package of events and of the event slots that answer them. An event slot is a slot of a ref
+// that links an event type and a code slot, e.g. `evt_scheduled Scheduled.Scheduled
+// Todo.Todo.remind`. When an event of that type happens, the slot runs its code on its ref, with
+// the event as input. The slot's own values must match the event's, e.g. `method=GET
+// path="/todos"`.
+package Events "@indexes/core/index"
+
+// Something that happened. The host hands it to the runtime to dispatch, or code dispatches it.
+Event Index.Ref {
+  // The ref the event is for, e.g. `Todo.Todo` when a todo comes due. Only that ref's event slots
+  // answer it.
+  ref Index.String Index.Optional
+  // When the event happened, in ISO 8601.
+  at Index.String Index.Optional
+
+  // Runs each event slot that answers the event, in order and in the same run. Each runs on its
+  // ref, with the event as input. Answers their answers.
+  dispatch Index.Code {
+    output Index.List
+
+    (code)source {
+      // its type, its first link, e.g. Scheduled.Scheduled, and the ref it's for, if any
+      let {
+        links Mirror links of: self
+        type links.first
+        target self get: "ref"
+        answers List new
+      }
+      let slots = Program slotsLeadingTo path: type
+      for: slot in: slots {
+        // an event for a ref, e.g. ref=Todo.Todo, reaches only its slots
+        let ref = Mirror owner of: slot
+        let path = Mirror path of: ref
+        if: target exists and: path isNot target then: { next }
+
+        let matches = self matches slot: slot
+        unless: matches then: { next }
+        let code = Mirror linked of: slot path: "Index.Code"
+        let answer = code call on: ref input: self
+        answers add: answer
+      }
+      answers
+    }
+  }
+
+  // `#true` when an event slot answers the event. The slot must link a code slot to run, and each
+  // of its own values must be the event's, e.g. `method=GET path="/todos"`. An event type can
+  // declare its own, e.g. to match a path's parameters.
+  matches Index.Code {
+    input {
+      // The event slot to test, e.g. `Todo.Todo.evt_http_get`.
+      slot
+    }
+    output Index.Boolean
+
+    (code)source {
+      let slot input.slot
+      let code = Mirror linked of: slot path: "Index.Code"
+      if: code isNothing then: { return #false }
+
+      let names = Mirror values of: slot
+      for: name in: names {
+        let wanted = slot get: name
+        let got = self get: name
+        if: got is wanted then: { next }
+
+        // a text value ending in *, e.g. path="/ui/*", matches any that starts with what's
+        // before it
+        let {
+          wantedType Mirror type of: wanted
+          gotType Mirror type of: got
+        }
+        unless: wantedType is "Index.String" then: { return #false }
+        unless: gotType is "Index.String" then: { return #false }
+        unless: wanted endsWith: "*" then: { return #false }
+        let prefix = wanted split: "*"
+        unless: got startsWith: prefix.first then: { return #false }
+      }
+      return #true
+    }
+  }
+}
+
+// A request to the host's server. The first event slot that matches its method and path answers it,
+// and its answer is the response, as JSON. A slot's path ending in `*` matches any path that starts
+// with what's before it, e.g. `path="/ui/*"`.
+HTTP Events.Event {
+  // The request's method, e.g. `GET`.
+  method Index.String
+  // The request's path, e.g. `/todos`.
+  path Index.String
+  // The request's query names and values, e.g. `path: "Todo.Todo"` for `?path=Todo.Todo`.
+  query Index.Optional
+  // The request's JSON body, if any.
+  body Index.Optional
+}
+
+// The host's alarm ringing, e.g. a Durable Object's alarm or `bs tick`. `at` is when it rang.
+Alarm Events.Event {
+  // When the alarm last rang, if it has, in ISO 8601.
+  since Index.String Index.Optional
+}

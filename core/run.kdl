@@ -1,0 +1,576 @@
+// A run of code as plain data. It covers what the interpreter keeps as it runs, a trace of the run,
+// and what a failure file holds to run it again.
+//
+// The interpreter is native. These refs describe its parts, so the index's own terms can read,
+// write and replay a run.
+package Run "@indexes/core/index" "@indexes/core/kdl" "@indexes/core/events"
+
+// A code slot's place in a run, or a block's inside it, like a stack frame in any language. It
+// holds the lines it runs, the next one to run, and the values of its names.
+Frame Index.Ref {
+  // The code slot it runs, e.g. `Todo.Todo.toggle`, or an event slot, or `command` for a command.
+  code Index.String
+  // `#true` when it's a block, e.g. `then:`'s. A block shares its code slot's names, and `return`
+  // leaves it too.
+  block Index.Boolean
+  // The lines it runs.
+  lines Index.List {
+    item Kdl.Node
+  }
+  // The next line to run, from 0.
+  line Index.Number
+  // The ref or record it runs on, e.g. `Todo.Todo`.
+  self Index.Optional
+  // The values of its names, e.g. `input` and `todo`.
+  variables
+  // The last line's answer, which is its answer when it ends.
+  last Index.Optional
+  // The name the frame above it answers into, e.g. `todo` for `let todo = self find id: 1`.
+  awaiting Index.String Index.Optional
+  // The place of a frame that runs no lines, e.g. an event slot's, `example/todo.kdl:23`.
+  place Index.String Index.Optional
+  // A `for:`'s block. It holds the items it runs for, the one it's on, and the name each is in.
+  each Index.Optional {
+    items Index.List
+    // The place of the item it's on, from 0.
+    index Index.Number
+    // The name each item is in, e.g. `record`.
+    as Index.String
+  }
+}
+
+// A run's frames, from the first to the one running.
+Stack Index.List {
+  item Run.Frame
+}
+
+// A line that ran, in a trace. `bs replay` prints it, and the browser's replay shows it.
+Step Index.Ref {
+  // Its place in the run, from 1.
+  step Index.Number
+  // The number of frames deep it ran.
+  depth Index.Number
+  // The code slot it's in, e.g. `Todo.Todo.toggle`.
+  code Index.String
+  // Its line in its package.
+  line Index.Number Index.Optional
+  // Its module and line, e.g. `example/todo.kdl:92`.
+  place Index.String Index.Optional
+  // The line, its input filled in, e.g. `let todo = self find id: 1`.
+  text Index.String
+  // Its answer, on one line in a replay, e.g. `Todo.Todo id=1 done=#false`, or nothing if it never
+  // answered.
+  answer Index.Optional
+  // Its error, e.g. `Errors.SlotNotFound`.
+  error Index.String Index.Optional
+}
+
+// A frame where a replay stopped, before a step.
+Paused Index.Ref {
+  // The code slot it runs, e.g. `Todo.Todo.toggle`.
+  code Index.String
+  // The line it runs next, e.g. `let done = todo.done not`.
+  next Index.String Index.Optional
+  // Its names and their values, each on one line, e.g. `name=input value="id=9"`.
+  variables Index.List
+  // Its names as a tree, each then what it holds, however deep, depth first. Each row has its name,
+  // its value on a line, its path, e.g. `orders.1.title`, its parent's path, its depth from 0,
+  // whether it holds others, and its variable's name, with its KDL on its first row.
+  rows Index.List
+}
+
+// A failure file run again, as [Run.Failure.replay](Run.Failure.replay) answers it.
+Replay Index.Ref {
+  // Each line it ran, in order, before the step it stopped at, if any.
+  steps Index.List {
+    item Run.Step
+  }
+  // Each frame where it stopped, innermost first, or none if it ran to the end.
+  frames Index.List {
+    item Run.Paused
+  }
+  // The step it stopped before.
+  step Index.Number Index.Optional
+  // The failure, its message and cause, or nothing if it didn't, e.g. after a fix, or if it stopped
+  // first.
+  error Index.Optional
+  // The error the failure file recorded, e.g. `Sql.RecordNotFound`.
+  recorded Index.String Index.Optional
+  // The cause of the recorded error, e.g. `receiver=Index.String selector=local`.
+  recordedCause Index.Optional
+  // The answer of the run, if it ran to its end: a command's answer, or a list of each answer to
+  // its event, e.g. an action's [UI.Screen](UI.Screen), with its effects.
+  answer Index.Optional
+}
+
+// A value set by hand in a replay, before a step, in a frame, e.g. a name a broken line left wrong,
+// or the step's line skipped, e.g. the broken line, so the run can go on. A host call the run then
+// makes that wasn't recorded diverges.
+Set Index.Ref {
+  // The step it's set before, e.g. `14`.
+  step Index.Number
+  // The frame, from 1, the innermost, as the frames of [Run.Replay](Run.Replay) are. It's the
+  // innermost unless given.
+  frame Index.Number Index.Optional
+  // `#true` to leave the step's line unrun, traced with `Run.Skipped` as its error.
+  skip Index.Boolean Index.Optional
+  // The name and value as KDL, as a [Run.Paused](Run.Paused) variable's `kdl` is. One value alone
+  // is that value, e.g. `ownerPath "Todo.Todo"`, or `#null` for nothing, and any other is a record,
+  // e.g. `todo Todo.Todo id=1 done=#false`.
+  kdl Index.String Index.Optional
+}
+
+// A call to a host function, as a failure file's replay holds it.
+HostCall Index.Ref {
+  // The code slot called, e.g. `Sql.DurableTable.find`.
+  code Index.String
+  // The ref it was called on, e.g. `Todo.Todo`.
+  self Index.String
+  // The call's input, as data.
+  input
+  // The call's answer, as data.
+  answer Index.Optional
+  // The call's error, its message as its value and its details as its slots.
+  error Index.Optional
+}
+
+// A frame in a stacktrace, innermost first.
+At Index.Ref {
+  // The code slot, e.g. `Todo.Todo.toggle`, or a host function's, e.g. `Sql.DurableTable.find`.
+  code Index.String
+  // The place of the frame, e.g. `example/todo.kdl:71`, or `host`.
+  at Index.String
+}
+
+// The place where the host keeps a program's failure files, e.g. `.backstep/failures/` beside its
+// entry file, or rows in a database. These are all a host provides for them:
+// [Run.Failure.save](Run.Failure.save) does the rest as code.
+Failures Index.Ref {
+  // The names of its failure files, newest first, e.g. `2026-11-16T09-00-02-000.kdl`. The host
+  // provides it.
+  list Index.Code {
+    output Index.List
+  }
+
+  // A failure file's text, or its start, given a limit, e.g. for its header, or nothing if there's
+  // no such file. The host provides it.
+  read Index.Code {
+    input {
+      // The file's name, e.g. `2026-11-16T09-00-02-000.kdl`.
+      name Index.String
+      // The number of bytes to read from its start, e.g. `8000`. With none, it reads all of it.
+      limit Index.Number Index.Optional
+    }
+  }
+
+  // Keeps a failure file, and answers where, e.g. its path. The host provides it.
+  write Index.Code {
+    input {
+      // The file's name, e.g. `2026-11-16T09-00-02-000.kdl`.
+      name Index.String
+      text Index.String
+    }
+    output Index.String
+  }
+
+  // Removes a failure file, e.g. one a newer one of the same failure replaces. The host provides
+  // it.
+  remove Index.Code {
+    input {
+      name Index.String
+    }
+  }
+}
+
+// The event of a run that failed and had its failure file written. The host dispatches it in the
+// program that failed, so the program can answer its own failures. A host that runs programs beside
+// each other also dispatches it in each program that runs others, e.g. the launcher, so the
+// launcher hears of every failure.
+//
+// A run answering `Run.Failed` that fails writes its failure file but dispatches no event, so it
+// can't loop.
+Failed Events.Event {
+  // The program that failed, by the name its host runs it by, e.g. `todo`.
+  program Index.String Index.Optional
+  // The failure file, e.g. `example/.backstep/failures/2026-11-16T09-00-02-000.kdl`.
+  file Index.String
+  // The error's message, e.g. `Sql.RecordNotFound`. The rest, e.g. where it failed,
+  // [Run.Failure.header](Run.Failure.header) reads from its file.
+  error Index.String
+}
+
+// A long text in a failure file, by its number in its texts, e.g. `(text)"1"`. A package's own text
+// is by its name instead, e.g. `(text)"Todo"`, and a replay reads it from the program. So a text a
+// run passed around many times is written once, or not at all.
+Text Index.Type annotation=text
+
+// A failed run, written so it can run again, in `.backstep/failures/` beside its program's entry
+// file.
+//
+// Its text holds a header that names the entry file, the error and its stacktrace. It holds what
+// started the run, a command or an event, and every host call with its answer or error. It holds
+// each long text they hold too, once and numbered, as a [Run.Text](Run.Text), except a package's
+// own. It doesn't keep its packages' text, so it replays the program as it is now, e.g. with a fix.
+Failure Index.Ref {
+  // Runs a failure file again, as `bs replay` does. It boots the program from its entry file as it
+  // is now, answers each host call from its replay, and traces each line. If a step is given, it
+  // stops before that step, to show what each frame held then.
+  //
+  // A file written before hashes, with its packages' text, boots that text instead. Each value set
+  // by hand is set before its step, so the run goes on with it. Built in, so every host has it.
+  replay Index.Code {
+    input {
+      // The failure file, in a `.backstep/failures/` folder, e.g.
+      // `/Users/me/backstep/example/.backstep/failures/2026-11-16T09-00-02-000.kdl`.
+      file Index.String
+      // The step to stop before, e.g. `7`, or `0` to run to the end.
+      step Index.Number Index.Optional
+      // The values set by hand, each a [Run.Set](Run.Set), so the run goes on with them, e.g. to
+      // try what a fix would do without making it.
+      sets Index.List Index.Optional {
+        item Run.Set
+      }
+    }
+    output Run.Replay
+  }
+
+  // A failure file's header, read without what replays it, so many are quick to list. It answers
+  // when the file failed, how many times it has failed the same way and when it first did, its
+  // error's message and cause, and its stacktrace, a list of [Run.At](Run.At).
+  //
+  // If it failed in code, it also answers the innermost code in the stacktrace that has a place,
+  // with its line in its package, e.g. `code=Todo.Todo.toggle line=92`.
+  header Index.Code {
+    input {
+      text Index.String
+    }
+
+    (code)source {
+      // the header, error and stacktrace come first, before what started the run and what
+      // replays it, each at the start of a line, so a string in them can't end it early, and a
+      // file read only at its start, e.g. by the launcher's menu, still has a whole header
+      let {
+        beforeReplay input.text split: "\nreplay {\n"
+        beforeEvent beforeReplay.first split: "\nevent "
+        beforeCommand beforeEvent.first split: "\ncommand "
+        nodes beforeCommand.first parseKdl
+        failure Ref new
+        stacktrace List new
+      }
+      for: node in: nodes {
+        let kind node.name
+
+        // e.g. failure runtime="0.1.0" at="2026-11-16T09:00:02.000Z" host=macos, and for one that
+        // failed the same way before, how many times it has, e.g. count=37, and when it first did
+        if: kind is "failure" then: {
+          let {
+            at node.properties get: "at"
+            count node.properties get: "count"
+            first node.properties get: "first"
+          }
+          failure at=at count=count ifAbsent: 1 first=first ifAbsent: at
+          next
+        }
+
+        // e.g. error Sql.RecordNotFound table=Todo.Todo id=9, or error "Unexpected token …"
+        if: kind is "error" then: {
+          failure error=node.arguments.first cause=node.properties
+          next
+        }
+
+        // e.g. at Todo.Todo.toggle "example/todo.kdl:92", or at Index.Program.bootWith host, innermost first
+        if: kind is "stacktrace" then: {
+          for: frame in: node.children {
+            // its place, or its code for none, e.g. at command
+            let code = frame.arguments.first
+            let place = frame.arguments at: 2
+            let place = place ifAbsent: code
+            let at = Run.At new code: code at: place
+            stacktrace add: at
+
+            // the first with a line, e.g. 92 in example/todo.kdl:92
+            let pieces = place split: ":"
+            let lineText = pieces at: 2
+            if: lineText exists and: failure.code isNothing then: {
+              let line = lineText toNumber
+              failure code=code line=line
+            }
+          }
+        }
+      }
+      failure stacktrace=stacktrace
+    }
+  }
+
+  // Keeps a failure file's text among the program's failures, and answers where. One that failed
+  // the same way as a recent one, its error and stacktrace, takes that one's place, with how many
+  // times it has failed and when it first did, so a failure that repeats, e.g. on every menu open,
+  // is one file. The runtime calls it when a run fails, and writes the text as it is if this fails
+  // too.
+  save Index.Code {
+    input {
+      // The file's text, as [Run.Failure.write](Run.Failure.write) answers it.
+      text Index.String
+    }
+    output Index.String
+
+    (code)source {
+      let {
+        text input.text
+        head self headOf: text
+        lines text split: "\n"
+        line lines.first
+        rest text after: line
+        checked 0
+      }
+
+      // a recent one that failed the same way, counted and replaced
+      for: name in: Run.Failures list {
+        if: checked is 50 then: { break }
+        let checked = checked + 1
+        let before = Run.Failures read name: name limit: 8000
+        if: before isNothing then: { next }
+        let beforeHead = self headOf: before
+        unless: beforeHead is head then: { next }
+
+        // its count and when it first failed, from its first line, e.g. count=3 first="…"
+        let {
+          beforeLines before split: "\n"
+          nodes beforeLines.first parseKdl
+          properties nodes.first.properties
+          count properties get: "count"
+          first properties get: "first"
+        }
+        let count = count ifAbsent: 1
+        let first = first ifAbsent: { properties get: "at" }
+        let count = count + 1
+        let text "{line} count={count} first=\"{first}\"{rest}"
+        Run.Failures remove name: name
+        break
+      }
+
+      // named by when it was written, e.g. 2026-11-16T09-00-02-000.kdl, so the newest sort last
+      let now = Time now
+      let {
+        stamp "{now}"
+        colons stamp split: ":"
+        dashed colons join: "-"
+        dots dashed split: "."
+        named dots join: "-"
+        zoned named split: "Z"
+        name "{zoned.first}.kdl"
+      }
+      Run.Failures write name: name text: text
+    }
+  }
+
+  // The error and stacktrace of a failure file, as text, which say how it failed. It's what comes
+  // before what started the run and what replays it, but after the first line, which says when.
+  headOf Index.Code {
+    input {
+      text Index.String
+    }
+    output Index.String
+
+    (code)source {
+      let {
+        beforeReplay input.text split: "\nreplay {"
+        beforeEvent beforeReplay.first split: "\nevent "
+        beforeCommand beforeEvent.first split: "\ncommand "
+        head beforeCommand.first
+        lines head split: "\n"
+      }
+      head after: lines.first
+    }
+  }
+
+  // A failure file's text.
+  write Index.Code {
+    input {
+      // The error: its message, its cause, and its stacktrace, a list of [Run.At](Run.At).
+      error
+      // The command that started the run, e.g. `Todo.Todo toggle id: 9`, if it was one.
+      command Index.String Index.Optional
+      // The event that started the run, if it wasn't a command.
+      event Index.Optional
+      // Each host call, as a [Run.HostCall](Run.HostCall).
+      replay Index.List
+      // The program's entry file, by its name beside `.backstep/`, e.g. `todo.kdl`.
+      entry Index.String
+      // Each long text that the command, event and replay hold by its number, as a
+      // [Run.Text](Run.Text), except a package's own. It has its number and text.
+      texts Index.List Index.Optional
+      // The host that wrote it, e.g. `cli`.
+      from Index.String
+      // When it failed.
+      at Index.String
+    }
+    output Index.String
+
+    (code)source {
+      // failure runtime="0.1.0" at=… host=cli entry=todo.kdl, then e.g. error Errors.Timeout
+      // after=10000. Its message is a link, and its cause is its slots
+      let {
+        header Ref new runtime: "0.1.0" at: input.at host: input.from entry: input.entry
+        headerText header toKdl name: "failure"
+        message List of: input.error.message
+        cause input.error.cause ifAbsent: { Ref new }
+        errorSlot Mirror make links: message from: cause
+        errorText errorSlot toKdl name: "error"
+      }
+
+      // e.g. at Todo.Todo.remind "example/todo.kdl:105", innermost first, or at command
+      let frames = collect: frame in: input.error.stacktrace {
+        let values = List of: frame.code
+        unless: frame.at is frame.code then: { values add: frame.at }
+        let frameSlot = Mirror make links: values
+        frameSlot toKdl name: "at" indent: "  "
+      }
+      let stack = frames join: "\n"
+
+      // what started it: command "…", or the event
+      let started ""
+      if: input.command exists then: {
+        let command = List of: input.command
+        let commandSlot = Mirror make links: command
+        let started = commandSlot toKdl name: "command"
+      }
+      if: input.event exists then: { let started = input.event toKdl name: "event" }
+
+      // e.g. - Sql.Database.exec Sql.Database sql="…" { answer … }
+      let calls = collect: call in: input.replay {
+        let values = List of: {
+          call.code
+          call.self
+        }
+        let entry = Mirror make links: values from: call.input
+        if: call.answer exists then: { entry answer=call.answer }
+        if: call.error exists then: {
+          let callMessage = List of: call.error.message
+          let callCause = call.error.cause ifAbsent: { Ref new }
+          let callError = Mirror make links: callMessage from: callCause
+          entry error=callError
+        }
+        entry toKdl name: "-" indent: "  "
+      }
+      let replayText = calls join: "\n"
+
+      let sections = List of: {
+        "{headerText}\n{errorText}"
+        "stacktrace {\n{stack}\n}"
+        "{started}"
+        "replay {\n{replayText}\n}"
+      }
+
+      // e.g. - "1" #"""…"""#, after the replay, so a header's read without them
+      if: input.texts exists then: {
+        let blocks = collect: held in: input.texts {
+          let id = List of: held.id
+          let idSlot = Mirror make links: id
+          let idText = idSlot toKdl name: "-" indent: "  "
+          let block = held.text kdlBlock indent: "    "
+          "{idText} {block}"
+        }
+        let textsText = blocks join: "\n"
+        sections add: "texts {\n{textsText}\n}"
+      }
+      sections join: "\n\n"
+    }
+  }
+
+  // Reads a failure file's text. It answers its entry file, its command or event, and its replay, a
+  // list of [Run.HostCall](Run.HostCall).
+  //
+  // It answers its packages only for a file written before they were left out: each has its name
+  // and hash, or its module, hash and text. It answers its texts too: each has its number, or, in a
+  // file written before, its hash, and its text.
+  read Index.Code {
+    input {
+      text Index.String
+    }
+
+    (code)source {
+      // what it holds, each filled in from its node
+      let {
+        failure Ref new
+        replay List new
+        packages List new
+        texts List new
+      }
+
+      let nodes = input.text parseKdl
+      for: node in: nodes {
+        let kind node.name
+
+        // e.g. failure runtime="0.1.0" at=… host=cli entry="todo.kdl"
+        if: kind is "failure" then: {
+          let entry = node.properties get: "entry"
+          if: entry exists then: { failure entry=entry }
+          next
+        }
+
+        if: kind is "command" then: {
+          failure command=node.arguments.first
+          next
+        }
+
+        if: kind is "event" then: {
+          let event = node value
+          failure event=event
+          next
+        }
+
+        // e.g. - Sql.Database.exec Sql.Database "1"=1 sql="…" { answer … }, its input its
+        // slots but answer and error
+        if: kind is "replay" then: {
+          for: entry in: node.children {
+            let slot = entry value
+            let links = Mirror links of: slot
+            let failed = slot get: "error"
+            let callInput = Mirror copy of: slot
+            Mirror put in: callInput name: "answer"
+            Mirror put in: callInput name: "error"
+            let call = Ref new {
+              code links.first
+              self links at: 2
+              input callInput
+              answer slot get: "answer"
+            }
+            if: failed exists then: {
+              let failedLinks = Mirror links of: failed
+              let error = Ref new message: failedLinks.first cause: failed
+              call error=error
+            }
+            replay add: call
+          }
+          next
+        }
+
+        // e.g. - Todo hash="sha256:…", or in a file written before hashes, its module and text,
+        // - "example/todo.kdl" hash="sha256:…" #"""…"""#
+        if: kind is "packages" then: {
+          for: entry in: node.children {
+            let name = entry.arguments.first
+            let hash = entry.properties get: "hash"
+            let text = entry.arguments at: 2
+            let pkg = Ref new name: name hash: hash
+            if: text exists then: { let pkg = Ref new module: name hash: hash text: text }
+            packages add: pkg
+          }
+          next
+        }
+
+        // e.g. - "1" #"""…"""#, or in a file written before, - "sha256:…" #"""…"""#
+        if: kind is "texts" then: {
+          for: entry in: node.children {
+            let id = entry.arguments.first
+            let text = entry.arguments at: 2
+            let held = Ref new id: id text: text
+            texts add: held
+          }
+        }
+      }
+      failure replay=replay packages=packages texts=texts
+    }
+  }
+}

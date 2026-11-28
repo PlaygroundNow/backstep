@@ -1,0 +1,172 @@
+// The package for Wave Chi Hawaii's orders from its manufacturer, on one page that Jack, the
+// warehouse and Amazon all see.
+package Wavechi "@indexes/core/index" "@indexes/core/sql" "@indexes/core/ui"
+
+// The theme of the page, light and big, for reading on a phone without glasses.
+Theme UI.Theme size=24 radius=16 {
+  palette {
+    text light="#1d2b36" dark="#1d2b36"
+    muted light="#5b6b77" dark="#5b6b77"
+    accent light="#0b6e99" dark="#0b6e99"
+    background light="#f4f7f9" dark="#f4f7f9"
+    surface light="#ffffff" dark="#ffffff"
+    line light="#e1e7ec" dark="#e1e7ec"
+  }
+
+  styles {
+    banner UI.Style background=accent color="#ffffff" padding=20 size="24" weight=bold
+    page UI.Style padding=16
+    card UI.Style background=surface line=line radius=20 padding=20 shadow=#true
+    name UI.Style size=32 weight=bold
+    status UI.Style size=30 weight=bold color=accent
+    faint UI.Style size=22 color=muted
+    next UI.Style size=26 weight=bold padding=22 radius=14 background=accent color="#ffffff"
+    done UI.Style size=26 weight=bold padding=22 radius=14 background="#1f9d55" color="#ffffff"
+  }
+}
+
+// An order of clubs from the manufacturer, 5 to a box, and where it's got to. Its colors are the
+// counts of each, and its `status` is the step it's at.
+Order Sql.DurableTable {
+  // The blue clubs in the order.
+  blue Index.Number default=0
+  // The brown clubs in the order.
+  brown Index.Number default=0
+  // The green clubs in the order.
+  green Index.Number default=0
+  // The step the order has got to: Ordered, Being made, Shipped, or At Amazon.
+  status Sql.Text
+  created_at Sql.Timestamp {
+    default Sql.Now
+  }
+
+  board UI.View theme=Wavechi.Theme device=phone {
+    state {
+      orders Wavechi.Order.cards
+    }
+
+    (ui)layout {
+      column gap=0 scrolls=#true {
+        text "Wave Chi Orders" style="banner"
+
+        column gap=20 style="page" {
+          button "+ New order: 60 blue, 30 brown, 30 green" style="next" {
+            on-tap {
+              self place
+              let orders = self cards
+            }
+          }
+
+          list empty="No orders yet" {
+            for: order in: orders {
+              column gap=10 style="card" {
+                text order.title style="name"
+                text order.status style="status"
+                text order.clubs
+                text order.boxes style="faint"
+                text order.placed style="faint"
+                button order.label style=order.look {
+                  on-tap {
+                    self advance id: order.id
+                    let orders = self cards
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // A page for the desktop, with a QR code of the board's address for a phone to scan.
+  share UI.View theme=Wavechi.Theme {
+    state {
+      link Index.String default="https://wavechi.example.com/ui/Wavechi.Order.board"
+    }
+
+    (ui)layout {
+      column gap=0 {
+        text "Wave Chi Orders" style="banner"
+        column gap=24 style="page" {
+          text "Scan with your phone's camera" style="name"
+          image "https://api.qrserver.com/v1/create-qr-code/?size=400x400&data={link}" size=400
+          text link style="faint"
+        }
+      }
+    }
+  }
+
+  // Places a new order of the usual mix: 50 blue, 25 brown and 25 green clubs.
+  place Index.Code {
+    (code)source {
+      self create blue=60 brown=30 green=30 status="Ordered" placed=Time now
+    }
+  }
+
+  // Moves an order on to its next step.
+  advance Index.Code {
+    input {
+      id Index.Number
+    }
+
+    (code)source {
+      let order = self find id: input.id
+      let next = self after: order.status
+      if: next isNothing then: { return order }
+      self update id: input.id status: next
+    }
+  }
+
+  // The step after one, or nothing after the last. An order goes Ordered, Being made, Shipped, then
+  // At Amazon.
+  after Index.Code {
+    input {
+      status Index.String
+    }
+
+    (code)source {
+      let steps = List of: "Ordered" "Being made" "Shipped" "At Amazon"
+      let place 0
+      for: step at: i in: steps {
+        if: step is input.status then: { let place i }
+      }
+      steps at: place + 1
+    }
+  }
+
+  // Each order as the board shows it, newest first, with two to start with.
+  cards Index.Code {
+    output Index.List
+
+    (code)source {
+      let orders = self findMany order_by: "id"
+      if: orders.isEmpty then: {
+        self place
+        self place
+        let orders = self findMany order_by: "id"
+      }
+      collect: order in: orders.reversed {
+        let next = self after: order.status
+        let label "Done ✓"
+        let look "done"
+        if: next exists then: {
+          let label "Mark as {next}"
+          let look "next"
+        }
+        let boxes = order.blue + order.brown + order.green over 5
+        let placed = order.placed
+        Ref new {
+          id order.id
+          title "Order {order.id}"
+          status order.status
+          clubs "{order.blue} blue, {order.brown} brown, {order.green} green: {clubs} clubs"
+          boxes "{boxes} boxes of 5"
+          placed "Placed {placed}"
+          label
+          look
+        }
+      }
+    }
+  }
+}

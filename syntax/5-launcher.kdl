@@ -1,0 +1,106 @@
+// The launcher's and browser's lines from the questions so far, today and proposed.
+
+// Launcher.Launcher.failures: newest first, at most 10. Today it walks the list backwards by
+// arithmetic, so n, back and place each hold a step of it; reversed says what it's for.
+failures {
+  today {
+    (code)source {
+      files: Host.Folder list folder="{input.folder}/.backstep/failures"
+      n: files length
+      failures: Index.List new
+      files do as=unused index=i {
+        count: failures length
+        unless count < 10 {
+          next
+        }
+        back: n - $i
+        place: back + 1
+        file: files at $place
+        unless file endsWith ".kdl" {
+          next
+        }
+        text: Host.Folder read file=$file
+        text ifAbsent {
+          next
+        }
+      }
+    }
+  }
+  proposed {
+    (code)source {
+      // named by when they were written, so reversed, the newest are first
+      let files = Host.Folder list folder: "{input.folder}/.backstep/failures"
+      let failures = List new
+      for: file in: files.reversed {
+        if: failures.length is 10 then: { break }
+        unless: file endsWith: ".kdl" then: { next }
+        let text = Host.Folder read file: file
+        if: text isNothing then: { next }
+      }
+    }
+  }
+}
+
+// Browser.Browser.openProjectSwitcher, and the toolbar button that runs it. Today the
+// handler's effects: is a variable that happens to share a state name, which sets the
+// screen's effects; proposed, it says so.
+openProjectSwitcher {
+  today {
+    (code)source {
+      effects: Index.List new
+      params: Index.Ref new
+      window: UI.Effect new \
+        kind="window" \
+        program="launcher" \
+        screen="Launcher.ProjectSwitcher.view" \
+        params=$params \
+        width=360 \
+        height=480
+      effects add $window
+
+      effects
+    }
+    (code)on-tap {
+      effects: self openProjectSwitcher
+    }
+  }
+  proposed {
+    (code)source {
+      let window = UI.Effect new {
+        kind "window"
+        program "launcher"
+        screen "Launcher.ProjectSwitcher.view"
+        width 360
+        height 480
+      }
+      List of: window
+    }
+    (code)on-tap {
+      let effects = self openProjectSwitcher
+      state effects=effects
+    }
+  }
+}
+
+// The browser's back button
+back {
+  today {
+    (code)on-tap {
+      moved: self previous back=$back forward=$forward path=$path
+      moved.path ifPresent {
+        state: self go state=$state to=$moved.path back=$moved.back forward=$moved.forward
+      }
+    }
+  }
+  proposed {
+    (code)on-tap {
+      let moved = self previous back: state.back forward: state.forward path: state.path
+      if: moved.path exists then: {
+        let state = self go: state
+          to: moved.path
+          back: moved.back
+          forward: moved.forward
+      }
+    }
+  }
+}

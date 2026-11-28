@@ -1,0 +1,25 @@
+<!doctype html>
+<!-- A program's app page, served at /ui/<view>, e.g. /ui/Todo.Todo.view?path=Todo.Todo: one view,
+     the one at its own URL, filling it. A page of any site includes a view the same way, with
+     src= saying where it is, e.g. <bs-view src="https://todo.example.com/ui/Todo.Todo.view">. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Backstep</title>
+    <script type="module" src="/web/backstep.js"></script>
+    <style>
+      body {
+        margin: 0;
+      }
+      /* as tall as the window, which it fills, scrolling within it if it's taller */
+      bs-view {
+        height: 100vh;
+        box-sizing: border-box;
+      }
+    </style>
+  </head>
+  <body>
+    <bs-view></bs-view>
+  </body>
+</html>

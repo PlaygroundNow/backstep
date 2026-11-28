@@ -1,0 +1,324 @@
+// The guide to embedding Backstep: what a host must do to run a program, and what more it can give
+// one. Read it in order to write a new host, e.g. for Windows or a Durable Object.
+//
+// [Host.Embedding](Host.Embedding) is what every host does. Then each
+// [Host.Capability](Host.Capability) is a few host functions, code slots with no source that the
+// host answers, and the events it carries: first the core's, then a host's that runs many programs.
+// A package can declare more, e.g. Desktop's tray and windows, and each [UI.Renderer](UI.Renderer)
+// says what its platform can draw.
+//
+// Each kind of host is a [Host.Platform](Host.Platform), which links what it provides. A program
+// that calls a host function its host lacks fails as `Errors.HostFunctionMissing`.
+package Host "@indexes/core/index" "@indexes/core/events" "@indexes/core/sql" "@indexes/core/run" "@indexes/core/ui"
+
+// what every host does
+
+// The things every host does to run a program at all. The runtime does the rest: reading packages,
+// booting, running code and dispatching events. So a host is small, and the same program runs on
+// every host.
+Embedding Index.Ref {
+  // A JavaScript engine with promises, e.g. Node, JavaScriptCore or a Worker's V8. It runs the
+  // runtime as one script, built by `npm run bundle`, which defines one global, `Backstep`.
+  engine
+  // A global `__bsRead(file)`, answering a package file's text, or `undefined` if there's none. The
+  // runtime reads every package through it, the core's too.
+  read
+  // A global `__bsHost(code, self, input)`, running a host function by its path, e.g.
+  // `Sql.Database.exec`, with its receiver and input as JSON. It answers a promise of the answer as
+  // JSON, or rejects with `{ message, cause }`.
+  call
+  // `Backstep.boot(entry, { core, cwd, hostPaths })`, which boots a program: its entry package's
+  // file, where the core's packages are, and the paths of the host functions it provides. A program
+  // that doesn't boot rejects with its problems.
+  boot
+  // The program that boot answers. It runs a command, `run(command, names)`, e.g. `Todo.Todo open`,
+  // and dispatches an event, `dispatch(type, event)`, e.g. [Events.HTTP](Events.HTTP) with its
+  // slots.
+  //
+  // Each answers JSON, or rejects with the error's, e.g. `{ message, cause, stacktrace, file }`.
+  // `file` is where the run's failure file was kept, by [Run.Failure.save](Run.Failure.save).
+  run
+  // The events the host hands to the program as what happens, e.g. a request as
+  // [Events.HTTP](Events.HTTP). Which ones it carries is up to its capabilities.
+  carry
+}
+
+// Something a host can do: a ref whose code slots are its host functions. Each is declared here,
+// e.g. [Host.Folder.watch](Host.Folder.watch), or where it belongs, which a slot here links, e.g.
+// [Host.Database](Host.Database)'s `exec`. Its comment names the events it carries.
+Capability Index.Ref
+
+// the core's capabilities, which its packages call
+
+// The capability of keeping the program's packages, and committing a new text.
+// [Index.Program.commit](Index.Program.commit) checks the text boots with `bootWith`, keeps it with
+// `write` and reloads with `reload`, which dispatches [Index.Committed](Index.Committed). A host
+// without it runs its packages as they are.
+Packages Host.Capability {
+  read Index.Store.read
+  write Index.Store.write
+  bootWith Index.Program.bootWith
+  reload Index.Program.reload
+}
+
+// The capability of keeping failure files, e.g. in `.backstep/failures/` beside the entry, or as
+// rows. [Run.Failure.save](Run.Failure.save) writes, counts and replaces them as code. Without it,
+// a failure is only its error.
+Failures Host.Capability {
+  list Run.Failures.list
+  read Run.Failures.read
+  write Run.Failures.write
+  remove Run.Failures.remove
+}
+
+// The capability of SQL, which [Sql.DurableTable](Sql.DurableTable)'s code is written over, e.g.
+// SQLite in `.backstep/data.sqlite`.
+Database Host.Capability {
+  exec Sql.Database.exec
+}
+
+// The capability of serving HTTP. The host carries each request as [Events.HTTP](Events.HTTP), with
+// its method, path, query and JSON body, and answers with the first event slot's answer as JSON:
+// 404 if none answers, and 500 with the error's JSON if it fails. The index answers its own routes
+// this way, e.g. `/bs/commit`, and `/ui/<screen>.json` for [UI.Screens](UI.Screens).
+Requests Host.Capability
+
+// The capability of renderers drawing the program's screens, by [UI.Renderer](UI.Renderer)'s
+// protocol. Serving web ones, the host answers `/ui/<screen>` with `web/index.html`, `/web/` with
+// web's files, and `/ui/events` with the events [UI.Renderers](UI.Renderers) pushes, as server-sent
+// events. A renderer in the host's own process, e.g. the Mac app's, dispatches `UI.Opened` and
+// `UI.Acted` itself.
+Screens Host.Capability {
+  push UI.Renderers.push
+  open UI.Renderers.open
+}
+
+// The capability of keeping the viewer's [UI.Preferences](UI.Preferences), e.g. `appearance=dark`,
+// across windows and launches, e.g. in `~/.backstep/preferences.json`. A screen's theme reads them,
+// so a host that draws screens provides it.
+Preferences Host.Capability {
+  read UI.Preferences.read
+  write UI.Preferences.write
+}
+
+// The capability of dispatching [Events.Alarm](Events.Alarm) now and then, e.g. by `bs tick`, a
+// timer or a Durable Object's alarm, so [Scheduled](Scheduled)'s records come due.
+Ticks Host.Capability
+
+// The capability of requests to other servers, e.g. Twilio's API, which
+// [Twilio.Account.sendMessage](Twilio.Account.sendMessage) makes as code.
+Http Host.Capability {
+  // Sends a request and answers its response: its `status`, e.g. `201`, and its `body` as text,
+  // which `body parseJson` reads if it's JSON. A response that isn't 2xx is still answered. It
+  // fails as [Host.FetchFailed](Host.FetchFailed) only if there's no response, e.g. no network. The
+  // host provides it.
+  fetch Index.Code {
+    input {
+      // The URL to request, e.g. `https://api.twilio.com/2010-04-01/Accounts/AC…/Messages.json`.
+      url Index.String
+      // The request's method, e.g. `POST`. It's `GET` unless given.
+      method Index.String Index.Optional
+      // Each header by name, e.g. `Authorization: "Basic …"`.
+      headers Index.Optional
+      // The request's body, e.g. `To=%2B18085550100&Body=Hi`.
+      body Index.String Index.Optional
+    }
+    output Host.Response
+  }
+}
+
+// An HTTP response, as [Host.Http.fetch](Host.Http.fetch) answers it.
+Response Index.Ref {
+  // The response's status, e.g. `201`.
+  status Index.Number
+  // The response's body, as text.
+  body Index.String
+}
+
+// The error of a request with no response, e.g. no network, or a URL that isn't one.
+FetchFailed Index.Ref
+
+// The capability of values kept out of the index, e.g. an API's token, which a commit would
+// otherwise make plain to anyone reading the package.
+Secrets Host.Capability {
+  // A secret by its name, e.g. `TWILIO_AUTH_TOKEN`, or nothing if the host has none by that name.
+  // The CLI and the Mac app read the environment's variables. The host provides it.
+  read Index.Code {
+    input {
+      name Index.String
+    }
+    output Index.String
+  }
+}
+
+// a host that runs many programs, e.g. the launcher's
+
+// The event of the host starting and booting this program. The host dispatches it once, first, e.g.
+// so the launcher boots its projects.
+Launched Events.Event
+
+// The event of a program the host runs asking to open one of its screens where the user chose, by
+// [UI.Renderers](UI.Renderers)'s `open`, e.g. a failure's Debug.
+//
+// The host dispatches it in each program that runs others, e.g. the launcher, and the screen opened
+// if one answers `#true`. Otherwise it opens in the renderer's place.
+Opening Events.Event {
+  // The name of the program asking, e.g. `todo`.
+  program Index.String
+  // The screen to open, e.g. `Browser.Browser.view`.
+  screen Index.String
+  // The screen's params, e.g. `path: Todo.Todo line: 42`.
+  params Index.Optional
+}
+
+// The capability of running programs beside this one. Each boots on its own, by name, e.g. `todo`,
+// so one that fails or runs away touches no other. The host keeps them by name across a reload of
+// this program, so booting a name that's already running leaves it as it is.
+Program Host.Capability {
+  // Boots a package file as a program of its own, by name, and keeps it running. A name already
+  // running is left as it is. Answers its problems, or nothing if it booted. The host provides it.
+  boot Index.Code {
+    input {
+      // The program's name, e.g. `todo`.
+      name Index.String
+      // The program's entry package's file, e.g. `/Users/me/backstep/example/todo.kdl`.
+      entry Index.String
+    }
+  }
+
+  // Stops a program by name. The host provides it.
+  stop Index.Code {
+    input {
+      name Index.String
+    }
+  }
+
+  // The programs running. Each has its name, entry, problems if it failed to boot, and packages.
+  // Each package has its module, file and the hash of the text it booted with. The host provides
+  // it.
+  running Index.Code {
+    output Index.List
+  }
+
+  // Runs a command in a program by name, e.g. `Index.Program commit module: … text: …`. Answers the
+  // command's answer. The host provides it.
+  run Index.Code {
+    input {
+      name Index.String
+      // A line of the code dialect, e.g. `Todo.Todo open`.
+      command Index.String
+      // The names the command can read, e.g. `text`.
+      names Index.Optional
+    }
+  }
+
+  // Dispatches an event in a program by name, e.g. [Events.Alarm](Events.Alarm). Answers the event
+  // slots' answers. The host provides it.
+  dispatch Index.Code {
+    input {
+      name Index.String
+      // The event's type, e.g. `Events.Alarm`.
+      type Index.String
+      // The event's slots, e.g. `at` and `since`.
+      event
+    }
+    output Index.List
+  }
+}
+
+// The capability of folders on the host's disk.
+Folder Host.Capability {
+  // Watches a folder and everything in it. When a file in it changes, the host dispatches
+  // [Host.FileChanged](Host.FileChanged) in this program. A folder already watched is left as it
+  // is. The host provides it.
+  watch Index.Code {
+    input {
+      // The folder to watch, e.g. `/Users/me/backstep`.
+      folder Index.String
+    }
+  }
+
+  // The files in a folder, each its path, e.g. to find a project's packages. The host provides it.
+  list Index.Code {
+    input {
+      folder Index.String
+    }
+    output Index.List
+  }
+
+  // A file's text, or nothing if there's no file. Given a limit, only its start, e.g. a failure
+  // file's header. The host provides it.
+  read Index.Code {
+    input {
+      // The file to read, e.g. `/Users/me/backstep/example/todo.kdl`.
+      file Index.String
+      // The number of bytes to read from its start, e.g. `8000`. With none, it reads all of it.
+      limit Index.Number Index.Optional
+    }
+  }
+}
+
+// The event of a file in a watched folder changing, e.g. a package saved from an editor.
+FileChanged Events.Event {
+  // The file that changed, e.g. `/Users/me/backstep/example/todo.kdl`.
+  file Index.String
+}
+
+// The capability of one HTTP server for many programs, each at a host name of its own. It carries
+// each one's requests and screens as [Host.Requests](Host.Requests) and
+// [Host.Screens](Host.Screens) say.
+Server Host.Capability {
+  // Serves on a port, on this machine only, e.g. `8787`. A port already served is left as it is.
+  // The host provides it.
+  listen Index.Code {
+    input {
+      port Index.Number
+    }
+  }
+
+  // Serves a program by name at a host name, e.g. `todo` at `todo.localhost`. Then
+  // `todo.localhost:8787/ui/Todo.Todo.view` is its screen. The host provides it.
+  route Index.Code {
+    input {
+      // The host name to serve at, e.g. `todo.localhost`.
+      host Index.String
+      // The program's name, e.g. `todo`.
+      name Index.String
+    }
+  }
+}
+
+// The capability of the host's alarm, set by the program, e.g. the launcher ringing each project's.
+Alarm Host.Capability {
+  // Rings every so many seconds, and dispatches [Events.Alarm](Events.Alarm) in this program, with
+  // `at` and `since`. An alarm already ringing is left as it is. The host provides it.
+  every Index.Code {
+    input {
+      // The seconds between rings, e.g. `60`.
+      seconds Index.Number
+    }
+  }
+}
+
+// each kind of host
+
+// A kind of host. It links each capability the host provides, e.g. a Durable Object's
+// [Host.Database](Host.Database) and [Host.Ticks](Host.Ticks), but no [Host.Folder](Host.Folder). A
+// host extends it by linking more, e.g. the Mac app Desktop's too.
+Platform Index.Ref {
+  // The host of `bs` on the command line, under Node, by `runtime/bs.ts` and `runtime/host.ts`.
+  // Packages are files, tables are in SQLite under `.backstep/`, `bs serve` serves requests and
+  // screens, and `bs tick` rings the alarm.
+  cli Host.Platform Host.Packages Host.Failures Host.Database Host.Requests Host.Screens Host.Ticks Host.Http Host.Secrets
+  // The host of the Swift package in a Mac app, e.g. the launcher's service. It runs each program
+  // in a JavaScriptCore context of its own. Packages are files, tables are in SQLite, FSEvents
+  // watches folders, and Network.framework serves requests.
+  macos Host.Platform Host.Packages Host.Failures Host.Database Host.Requests Host.Screens Host.Http Host.Secrets Host.Program Host.Folder Host.Server Host.Alarm
+  // The host of a Durable Object, later. Packages and failure files are rows in its SQLite
+  // database, and it has its own alarm.
+  durableObject Host.Platform Host.Packages Host.Failures Host.Database Host.Requests Host.Screens Host.Ticks Host.Http Host.Secrets
+  // The host of a page in a web browser that runs a copy of a program, by `runtime/client.ts`, to
+  // answer a view's actions where it's drawn. It has no files, database or server, so a call to the
+  // host fails, and the action goes to the program.
+  web Host.Platform
+}

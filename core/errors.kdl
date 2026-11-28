@@ -1,0 +1,283 @@
+// The errors the runtime raises, as refs, so each says what it means and how to fix it. A failure's
+// error is its path, e.g. `Errors.TypeMismatch`, and the browser's debugger offers its fixes beside
+// it.
+//
+// A program's own errors can link [Errors.Error](Errors.Error) to offer fixes of their own, e.g. an
+// API that sent a field its type doesn't have.
+package Errors "@indexes/core/index" "@indexes/core/ui"
+
+// An error the runtime raises, or a program does, that the debugger can offer fixes for.
+Error Index.Ref {
+  // A failure with this error in a sentence, e.g. `Index.String doesn't understand local`, or
+  // nothing for its cause as it is.
+  about Index.Code {
+    input {
+      // The error's details.
+      cause Index.Optional
+    }
+
+    (code)source {
+      return
+    }
+  }
+
+  // The fixes the debugger offers for a failure with this error, each a label, the code that does
+  // it, by its path, and that code's input. The code answers the screen's effects, e.g. a window to
+  // add a slot in, or commits a fix, which the debugger runs again. None by default.
+  fixes Index.Code {
+    input {
+      // The error's details, e.g. `receiver=Index.String selector=local`.
+      cause Index.Optional
+      // The code the failure happened in, e.g. `Wavechi.Order.cards`.
+      code Index.String
+      // The line the failure happened at in its package.
+      line Index.Number
+    }
+    output Index.List
+
+    (code)source {
+      List new
+    }
+  }
+}
+
+// A value sent a message it has no slot for, e.g. `local` sent to a string. Its cause has the
+// receiver's type and the selector.
+MessageNotUnderstood Errors.Error {
+  // The sentence for the failure, e.g. `Index.String doesn't understand local`.
+  about Index.Code {
+    input {
+      cause Index.Optional
+    }
+
+    (code)source {
+      "{input.cause.receiver} doesn't understand {input.cause.selector}"
+    }
+  }
+
+  // The fix of adding the message to the receiver's type, as code.
+  fixes Index.Code {
+    input {
+      cause Index.Optional
+      code Index.String
+      line Index.Number
+    }
+    output Index.List
+
+    (code)source {
+      let cause input.cause
+      let add = Ref new receiver: cause.receiver selector: cause.selector
+      List of: {
+        Ref new label: "Add {cause.selector} to {cause.receiver}" code: "Errors.MessageNotUnderstood.add" input: add
+      }
+    }
+  }
+
+  // The browser in a window of its own at the receiver's type, asking for the new code's name,
+  // filled in.
+  add Index.Code {
+    input {
+      // The receiver's type, e.g. `Index.String`.
+      receiver Index.String
+      // The message's selector, e.g. `local`.
+      selector Index.String
+    }
+    output Index.List
+
+    (code)source {
+      let params = Ref new path: input.receiver adding: "code" name: input.selector
+      List of: {
+        UI.Effect new kind: "window" screen: "Browser.Browser.view" params: params
+      }
+    }
+  }
+}
+
+// A value set in a slot its ref declares as another type, e.g. `let order.created_at =
+// order.placed`, a string in a [Sql.Timestamp](Sql.Timestamp). Its cause has the slot, the type it
+// accepts and the type it got.
+//
+// It's fixed by converting the value, or by letting the slot hold either, e.g. an API's field
+// that's sometimes a time and sometimes text.
+TypeMismatch Errors.Error {
+  // The sentence for the failure, e.g. `Wavechi.Order.created_at holds a Time, not a String`.
+  about Index.Code {
+    input {
+      cause Index.Optional
+    }
+
+    (code)source {
+      let cause input.cause
+      let accepts = cause.accepts after: "Index."
+      let got = cause.got after: "Index."
+      "{cause.slot} holds a {accepts}, not a {got}"
+    }
+  }
+
+  // The fixes of converting the value with its type's `new:`, and of widening the slot to
+  // [Index.OneOf](Index.OneOf).
+  fixes Index.Code {
+    input {
+      cause Index.Optional
+      code Index.String
+      line Index.Number
+    }
+    output Index.List
+
+    (code)source {
+      let {
+        cause input.cause
+        accepts cause.accepts after: "Index."
+        got cause.got after: "Index."
+        pieces cause.slot split: "."
+        name pieces at: pieces.length
+        converting Ref new code: input.code line: input.line type: cause.accepts
+        widening Ref new slot: cause.slot got: cause.got
+      }
+      List of: {
+        Ref new label: "Convert it with {accepts} new:" code: "Errors.TypeMismatch.convert" input: converting
+        Ref new label: "Let {name} hold a {got} too" code: "Errors.TypeMismatch.widen" input: widening
+      }
+    }
+  }
+
+  // The line it failed at, rewritten to convert its value and committed, e.g. `let order.created_at
+  // = Time new: order.placed`.
+  convert Index.Code {
+    input {
+      // The code the failure happened in, e.g. `Wavechi.Order.cards`.
+      code Index.String
+      // The line it failed at in its package.
+      line Index.Number
+      // The type to convert to, e.g. `Index.Time`.
+      type Index.String
+    }
+    output Index.List
+
+    (code)source {
+      let {
+        code Program resolve path: input.code
+        module Mirror module of: code
+        text Store read module: module
+        base text sha256
+        lines text split: "\n"
+        short input.type after: "Index."
+      }
+      // e.g. let order.created_at = order.placed: its value after the first =, converted
+      let changed = collect: each at: i in: lines {
+        let out each
+        if: i is input.line then: {
+          let pieces = each split: " = "
+          if: pieces.length > 1 then: {
+            let head = pieces.first
+            let value = each after: "{head} = "
+            let out "{head} = {short} new: {value}"
+          }
+        }
+        out
+      }
+      let whole = changed join: "\n"
+      Program commit module: module text: whole base: base
+      List new
+    }
+  }
+
+  // The slot declared as `Index.OneOf`, with its type before as one option and the type it got as
+  // another, its other slots kept, and committed. A slot that's already `Index.OneOf` gets the
+  // option added.
+  widen Index.Code {
+    input {
+      // The slot to widen, e.g. `Wavechi.Order.created_at`.
+      slot Index.String
+      // The type the slot got, e.g. `Index.String`.
+      got Index.String
+    }
+    output Index.List
+
+    (code)source {
+      let {
+        declared Program resolve path: input.slot
+        module Mirror module of: declared
+        current Store read module: module
+        base current sha256
+        added self option of: input.got
+      }
+      let union = Mirror leadsTo of: declared path: "Index.OneOf"
+      if: union then: {
+        let text = Mirror insert in: declared text: "{added} {input.got}"
+        Program commit module: module text: text base: base
+        return List new
+      }
+
+      // e.g. created_at Sql.Timestamp { default Sql.Now } as created_at Index.OneOf { time
+      // Sql.Timestamp; text Index.String; default Sql.Now }, each on a line of its own
+      let {
+        pieces input.slot split: "."
+        name pieces at: pieces.length
+        links Mirror links of: declared
+        linked links join: " "
+        kept self typeOf links: links
+        first self option of: kept
+        source Mirror source of: declared
+        rest source after: "{name} {linked}"
+        lines current split: "\n"
+        place Mirror line of: declared
+        own lines at: place
+        before own split: name
+        indent before.first
+        inner "{indent}  "
+        options "\n{inner}{first} {linked}\n{inner}{added} {input.got}"
+      }
+      // a { that isn't around a name stays as it is, so the block's braces are written plainly
+      let blocks = rest split: "{"
+      let text "{name} Index.OneOf{rest} {{options}\n{indent}}"
+      if: blocks.length > 1 then: {
+        let head = blocks.first
+        let after = rest after: "{head}{"
+        let text "{name} Index.OneOf{head}{{options}{after}"
+      }
+      let whole = Mirror replace of: declared text: text
+      Program commit module: module text: whole base: base
+      List new
+    }
+  }
+
+  // An option's name for a type, e.g. time for Index.Time, text for Index.String
+  option Index.Code {
+    input {
+      // e.g. Index.Time
+      of Index.String
+    }
+    output Index.String
+
+    (code)source {
+      if: input.of is "Index.Time" then: { return "time" }
+      if: input.of is "Index.String" then: { return "text" }
+      if: input.of is "Index.Number" then: { return "number" }
+      if: input.of is "Index.Boolean" then: { return "flag" }
+      if: input.of is "Index.Duration" then: { return "duration" }
+      if: input.of is "Index.List" then: { return "list" }
+      "other"
+    }
+  }
+
+  // The type a slot's links make it, e.g. Index.Time for Sql.Timestamp, or its first link
+  typeOf Index.Code {
+    input {
+      links Index.List
+    }
+    output Index.String
+
+    (code)source {
+      let first = input.links first
+      let found = Program resolve path: first
+      if: found isNothing then: { return first }
+      let types = List of: "Index.Time" "Index.Duration" "Index.String" "Index.Number" "Index.Boolean" "Index.List"
+      for: type in: types {
+        let leads = Mirror leadsTo of: found path: type
+        if: leads then: { return type }
+      }
+      first
+    }
+  }
+}

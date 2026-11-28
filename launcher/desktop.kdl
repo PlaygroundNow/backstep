@@ -1,0 +1,523 @@
+// The package of a desktop's tray, menus, notifications and login items, whatever the platform:
+// macOS, Windows or Linux. A menu is a slot in the menu dialect. It's drawn as code when it opens.
+// The host draws its [Desktop.Item](Desktop.Item)s natively and sends back the one chosen.
+//
+// Each desktop declares what only some desktops can do in [Desktop.Platform](Desktop.Platform). An
+// item that asks for what a desktop lacks does without.
+package Desktop "@indexes/core/index" "@indexes/core/kdl" "@indexes/core/events" "@indexes/core/ui"
+
+// The menu dialect, which reads a menu's layout, e.g. `Launcher.Tray.menu`'s `(menu)layout`. Its
+// menu is a [Desktop.MenuView](Desktop.MenuView), on the ref it's in, which is `self` in its code.
+// It's drawn each time it opens, from its state then, so it's always what its text says now.
+//
+// A node is an entry. `item` has its label and an `on-choose` child, which is code that runs when
+// it's chosen. `menu` is a submenu with its label, holding entries. `divider` is a line between
+// them. `for:` repeats its entries per value, with the value as a name, e.g. `for: project in:
+// projects { … }`, and `if:`, `unless:` and `else:` draw theirs only when a condition holds, as
+// they do in the ui dialect and in code, e.g. `if: failures isEmpty then: { item "None"
+// enabled=#false }`. Labels
+// read a bare name and fill `{x}`, as the ui dialect's values do. An item's properties say how it
+// shows, e.g. `enabled=#false`, `checked=#true` or `shortcut="mod+o"`.
+MenuDialect Index.Dialect annotation=menu {
+  // The rules for what a menu is, which boot checks each `(menu)` slot against.
+  syntax Index.Code {
+    input {
+      // A menu's layout, e.g. `Launcher.Tray.menu.layout`.
+      nodes
+    }
+
+    (parse)source {
+      rule entry {
+        one-of {
+          // code, run when its item is chosen
+          on-*
+
+          item Index.String {
+            into {
+              any {
+                use entry
+              }
+            }
+          }
+          menu Index.String {
+            into {
+              any {
+                use entry
+              }
+            }
+          }
+          divider
+          // its entries once per value, under the name before in:, e.g. for: project in: projects
+          "for:" skip skip skip {
+            into {
+              any {
+                use entry
+              }
+            }
+          }
+          // its entries only when a condition holds, or doesn't, then an else:'s when it didn't
+          group {
+            one-of {
+              "if:" skip skip ... {
+                into {
+                  any {
+                    use entry
+                  }
+                }
+              }
+              "unless:" skip skip ... {
+                into {
+                  any {
+                    use entry
+                  }
+                }
+              }
+            }
+            opt {
+              "else:" {
+                into {
+                  any {
+                    use entry
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
+      any {
+        use entry
+      }
+    }
+  }
+}
+
+// A menu. A slot that links it is a menu, on the ref it's in, which is `self` in its code, e.g.
+// `Launcher.Tray.menu`. Like a [UI.View](UI.View)'s, its state is its own slots, so it's in the
+// index like any other, e.g. `Launcher.Tray.menu.state.programs`.
+MenuView Index.Ref {
+  // The menu's own names, each a slot. A name has a type and a default, e.g. `draft Index.String
+  // default=""`, or links a call whose answer it starts with, e.g. `programs
+  // Launcher.Launcher.programs`. The menu fills them each time it opens.
+  state
+  // The menu's entries, `(menu)layout { … }`, in [Desktop.MenuDialect](Desktop.MenuDialect).
+  layout
+}
+
+// The abilities of a desktop beyond a tray with a menu of items, submenus and dividers, which every
+// desktop has. A menu can ask for it, and an item that asks for what a desktop lacks does without.
+Platform Index.Ref {
+  // `#true` when a tray icon can show a count or a dot, e.g. for a new failure.
+  badges Index.Boolean
+  // `#true` when an item's shortcut works while the menu is open, e.g. `mod+o`, and isn't only
+  // shown.
+  shortcuts Index.Boolean
+  // `#true` when it can show a notification that opens something when clicked.
+  notifications Index.Boolean
+
+  // The macOS desktop. It has an `NSStatusItem` in the menu bar, and its menu is an `NSMenu` built
+  // when it's clicked. `UNUserNotificationCenter` sends notifications, and `SMAppService` handles
+  // login items.
+  macos Desktop.Platform badges=#true shortcuts=#true notifications=#true
+  // The Windows desktop, later. It has an icon in the notification area by `Shell_NotifyIcon`, and
+  // its menu is a popup menu built on a right click. Notifications are toasts, and a Run key starts
+  // it at login.
+  windows Desktop.Platform badges=#true shortcuts=#false notifications=#true
+  // The Linux desktop, later. It has a `StatusNotifierItem` over D-Bus, and its menu is a DBusMenu
+  // built on `AboutToShow`. Notifications use `org.freedesktop.Notifications`, and an XDG autostart
+  // file starts it at login. GNOME shows one only with an extension.
+  linux Desktop.Platform badges=#false shortcuts=#false notifications=#true
+}
+
+// An icon in the desktop's tray, e.g. the menu bar on macOS, and the menu it opens. A ref that
+// links it has a `menu` slot, a [Desktop.MenuView](Desktop.MenuView).
+Tray Index.Ref {
+  // The icon's name, e.g. `backstep`, or a symbol the platform has, e.g.
+  // `exclamationmark.triangle`.
+  icon Index.String Index.Optional
+  // The text shown when the pointer rests on it.
+  tooltip Index.String Index.Optional
+
+  // Shows the tray differently, e.g. a badge for a new failure. The host provides it.
+  update Index.Code {
+    input {
+      // The tray's path, e.g. `Launcher.Tray`.
+      tray Index.String
+      icon Index.String Index.Optional
+      tooltip Index.String Index.Optional
+      // The badge, e.g. `1`, or empty for none, where
+      // [Desktop.Platform.badges](Desktop.Platform.badges) is true.
+      badge Index.String Index.Optional
+    }
+  }
+}
+
+// A drawn menu entry, as [Desktop.Menus](Desktop.Menus) answers it and a host draws it natively.
+Item Index.Ref {
+  // The kind of entry: `item`, `menu` or `divider`.
+  kind Index.String
+  // The entry's text, its bindings read, e.g. `todo`.
+  label Index.String Index.Optional
+  // `#true` when it's enabled. `#false` shows it greyed out.
+  enabled Index.Boolean Index.Optional
+  // `#true` when it's checked, which shows a check beside it.
+  checked Index.Boolean Index.Optional
+  // The key that chooses it, e.g. `mod+o`.
+  shortcut Index.String Index.Optional
+  // Its `on-choose`, a [UI.Action](UI.Action). It holds its place and the names it closes over,
+  // which come back with [Desktop.ItemChosen](Desktop.ItemChosen).
+  action Index.Optional
+  // A submenu's entries.
+  children Index.List Index.Optional {
+    item Desktop.Item
+  }
+  // The place it's written, as its menu's path and its line. Developer mode can then open the
+  // browser at it.
+  source Index.Optional
+}
+
+// A drawn menu, which is what [Desktop.MenuOpened](Desktop.MenuOpened) answers.
+Menu Index.Ref {
+  // The menu's path, e.g. `Launcher.Tray.menu`.
+  menu Index.String
+  items Index.List {
+    item Desktop.Item
+  }
+}
+
+// The event of a tray's menu opening. It's answered with the [Desktop.Menu](Desktop.Menu) to draw.
+MenuOpened Events.Event {
+  // The menu that opened, e.g. `Launcher.Tray.menu`.
+  menu Index.String
+}
+
+// The event of an item chosen from a menu. It runs its `on-choose`.
+ItemChosen Events.Event {
+  // The menu the item is in, e.g. `Launcher.Tray.menu`.
+  menu Index.String
+  // The action's id, e.g. `2.1.0`.
+  action Index.String
+  // The names it closes over, e.g. `project`.
+  bindings Index.Optional
+}
+
+// The error of no menu at a path, e.g. `raise menu: "Launcher.Tray.nope"`.
+MenuNotFound Index.Ref
+
+// The code that answers the events a tray sends, drawing menus. It holds what each node of the menu
+// dialect means.
+Menus Index.Ref {
+  // The event slot for a menu opened.
+  evt_opened Desktop.MenuOpened Desktop.Menus.open
+  // The event slot for an item chosen.
+  evt_chosen Desktop.ItemChosen Desktop.Menus.choose
+
+  // Draws a menu: starts its state, and answers its entries as [Desktop.Item](Desktop.Item)s.
+  open Index.Code {
+    input Desktop.MenuOpened
+    output Desktop.Menu
+
+    (code)source {
+      // the menu, the ref it's on, its layout and its state, started as a screen's is
+      let {
+        menu self find menu: input.menu
+        owner Mirror owner of: menu
+        node self layout menu: menu
+        state UI.Screens start screen: menu node: node owner: owner
+        closed Ref new
+      }
+      let items = self entries nodes: node.children
+        names: state
+        closed: closed
+        place: ""
+        menu: input.menu
+      Desktop.Menu new menu: input.menu items: items
+    }
+  }
+
+  // Runs an item's `on-choose` on the menu's ref, with the menu's state and the names it closes
+  // over.
+  choose Index.Code {
+    input Desktop.ItemChosen
+
+    (code)source {
+      // the menu, the ref it's on, and its layout
+      let {
+        menu self find menu: input.menu
+        owner Mirror owner of: menu
+        node self layout menu: menu
+      }
+
+      // its handler, by its place in the layout, e.g. 2.1.0
+      let handler node
+      let places = input.action split: "."
+      for: place in: places {
+        if: handler isNothing then: {
+          UI.ActionNotFound raise screen: input.menu action: input.action
+        }
+        let handler = handler.children at: place toNumber
+      }
+      if: handler isNothing then: {
+        UI.ActionNotFound raise screen: input.menu action: input.action
+      }
+
+      let names = UI.Screens start screen: menu node: node owner: owner
+      let bindings input.bindings
+      if: bindings exists then: {
+        let keys = Mirror slots of: bindings
+        for: key in: keys {
+          let value = bindings get: key
+          Mirror put in: names name: key value: value
+        }
+      }
+      handler run self: owner names: names code: input.menu
+    }
+  }
+
+  // A menu by its path: a slot linking [Desktop.MenuView](Desktop.MenuView), or
+  // [Desktop.MenuNotFound](Desktop.MenuNotFound).
+  find Index.Code {
+    input {
+      // The menu's path, e.g. `Launcher.Tray.menu`.
+      menu Index.String
+    }
+
+    (code)source {
+      let menu = Program resolve path: input.menu
+      if: menu isNothing then: {
+        Desktop.MenuNotFound raise menu: input.menu
+      }
+      unless: Mirror leadsTo of: menu path: "Desktop.MenuView" then: {
+        Desktop.MenuNotFound raise menu: input.menu
+      }
+      menu
+    }
+  }
+
+  // A menu's layout, its `(menu)layout`'s node, or [Desktop.MenuNotFound](Desktop.MenuNotFound) for
+  // a menu without one.
+  layout Index.Code {
+    input {
+      // The menu, a [Desktop.MenuView](Desktop.MenuView), e.g. `Launcher.Tray.menu`.
+      menu
+    }
+    output Kdl.Node
+
+    (code)source {
+      let node = Mirror node of: input.menu.layout
+      if: node isNothing then: {
+        let path = Mirror path of: input.menu
+        Desktop.MenuNotFound raise menu: path
+      }
+      node
+    }
+  }
+
+  // Draws nodes as [Desktop.Item](Desktop.Item)s, each by its place, e.g. `2.1`. A `for:`'s entries
+  // draw once per value, an `if:`'s, `unless:`'s or `else:`'s by its condition, and its `on-…`
+  // nodes aren't drawn.
+  entries Index.Code {
+    input {
+      // The [Kdl.Node](Kdl.Node)s to draw.
+      nodes Index.List
+      // The names its labels read, e.g. the state, and `project` in a list.
+      names
+      // The names its actions close over, e.g. `project`.
+      closed
+      // The place of the node they're in, e.g. `2`, or empty for the menu's.
+      place Index.String
+      // The menu they're in, e.g. `Launcher.Tray.menu`.
+      menu Index.String
+    }
+    output Index.List
+
+    (code)source {
+      let drawn = List new
+      let branched #true
+      for: node at: i in: input.nodes {
+        if: node.name startsWith: "on-" then: { next }
+        let place "{input.place}.{i}"
+        let place = place after: "."
+
+        // the last if: or unless:'s condition decides the else: after it
+        let runs #true
+        if: node.name in: "if:" "unless:" then: {
+          let runs = UI.Screens holds node: node names: input.names
+          let branched runs
+        }
+        if: node.name is "else:" then: {
+          let runs = not: branched
+          let branched #true
+        }
+        if: node.name in: "if:" "unless:" "else:" then: {
+          if: runs then: {
+            let each = self entries nodes: node.children
+              names: input.names
+              closed: input.closed
+              place: place
+              menu: input.menu
+            for: entry in: each { drawn add: entry }
+          }
+          next
+        }
+
+        // a for:'s entries once per value, each with it as a name, e.g. for: project in: projects
+        if: node.name is "for:" then: {
+          let words = node.arguments
+          let name = "{words.first}"
+          let path = words at: 3
+          let values = UI.Screens bind value: path names: input.names
+          let values = values ifAbsent: { List new }
+          for: value in: values {
+            let itemNames = Mirror copy of: input.names
+            Mirror put in: itemNames name: name value: value
+            let itemClosed = Mirror copy of: input.closed
+            Mirror put in: itemClosed name: name value: value
+            let each = self entries nodes: node.children
+              names: itemNames
+              closed: itemClosed
+              place: place
+              menu: input.menu
+            for: entry in: each { drawn add: entry }
+          }
+          next
+        }
+
+        let entry = self entry node: node
+          names: input.names
+          closed: input.closed
+          place: place
+          menu: input.menu
+        drawn add: entry
+      }
+      drawn
+    }
+  }
+
+  // Draws a node as a [Desktop.Item](Desktop.Item). It reads the bindings in its label and
+  // properties, makes its `on-choose` its action, and draws a submenu's entries.
+  entry Index.Code {
+    input {
+      node Kdl.Node
+      names
+      closed
+      // The node's place, e.g. `2.1`.
+      place Index.String
+      menu Index.String
+    }
+    output Desktop.Item
+
+    (code)source {
+      let node input.node
+      let item = Desktop.Item new kind: node.name
+      let label = node.arguments first
+      if: label exists then: {
+        let bound = UI.Screens bind value: label names: input.names
+        item label=bound
+      }
+      let keys = Mirror slots of: node.properties
+      for: key in: keys {
+        let raw = node.properties get: key
+        let bound = UI.Screens bind value: raw names: input.names
+        Mirror put in: item name: key value: bound
+      }
+      let source = Ref new path: input.menu line: node.line
+      item source=source
+
+      for: child at: i in: node.children {
+        if: child.name is "on-choose" then: {
+          let id "{input.place}.{i}"
+          let action = UI.Action new id: id bindings: input.closed
+          item action=action
+        }
+      }
+
+      if: node.name is "menu" then: {
+        let children = self entries nodes: node.children
+          names: input.names
+          closed: input.closed
+          place: input.place
+          menu: input.menu
+        item children=children
+      }
+      item
+    }
+  }
+}
+
+// The desktop's notifications.
+Notifications Index.Ref {
+  // Shows a notification. Clicking it dispatches
+  // [Desktop.NotificationTapped](Desktop.NotificationTapped) with its `url`. The host provides it.
+  send Index.Code {
+    input {
+      title Index.String
+      body Index.String Index.Optional
+      // The place the notification opens, e.g. the browser at a failure.
+      url Index.String Index.Optional
+    }
+  }
+}
+
+// The event of a notification clicked.
+NotificationTapped Events.Event {
+  url Index.String Index.Optional
+}
+
+// Starting at login, as the host's own agent, e.g. the launcher's.
+Login Index.Ref {
+  // Starts the host at login, and keeps it running, from now on. The host provides it.
+  register Index.Code
+  // Stops starting the host at login. The host provides it.
+  unregister Index.Code
+  // The login status of the host. Answers `registered`, `unregistered` or `needs approval`, e.g. in
+  // System Settings. The host provides it.
+  status Index.Code {
+    output Index.String
+  }
+}
+
+// Screens in windows of their own, drawn natively, e.g. by [UI.Renderer.macos](UI.Renderer.macos)
+// in SwiftUI. The service hands them to the browser app.
+Window Index.Ref {
+  // Opens a program's screen in a window of its own, by the program's name, e.g.
+  // `Browser.Browser.view` in `todo`, with its params, e.g. `path=Todo.Todo.toggle`. Brings the
+  // window forward. Answers whether it did, so `#false` where there's no app to draw it. The host
+  // provides it.
+  open Index.Code {
+    input {
+      // The program the window is drawn from, by name, e.g. `todo`.
+      program Index.String
+      // The screen to draw, e.g. `Browser.Browser.view`.
+      screen Index.String
+      // The screen's params, e.g. `path=Todo.Todo.toggle`, as a renderer gives
+      // [UI.Opened](UI.Opened).
+      params Index.Optional
+    }
+    output Index.Boolean
+  }
+}
+
+// The desktop's other apps.
+Workspace Index.Ref {
+  // Opens a URL in the default browser, or a file or folder in the app for it, e.g. a package in
+  // its editor. The host provides it.
+  open Index.Code {
+    input {
+      url Index.String Index.Optional
+      file Index.String Index.Optional
+    }
+  }
+
+  // Asks the user to choose a file, e.g. a project's entry package, and answers its path, or
+  // nothing if they cancel. The host provides it.
+  choose Index.Code {
+    input {
+      // The prompt shown, e.g. `Add a project`.
+      prompt Index.String Index.Optional
+      // The file extension to choose, e.g. `kdl`.
+      extension Index.String Index.Optional
+    }
+  }
+}

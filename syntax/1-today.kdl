@@ -1,0 +1,123 @@
+// Browser.Browser.columns' source as the code dialect reads it today, to compare with
+// 2-proposed.kdl, the same lines in the proposed syntax.
+
+columns Index.Code {
+  (code)source {
+    tree: self tree open=$input.open path=$input.path
+    columns: Index.List new
+    naming: input.naming
+    naming ifAbsent {
+      naming: self asking in="" kind=""
+    }
+    isRefNaming: naming.kind is "ref"
+    if naming.kind is "eventRef" {
+      isRefNaming: #true
+    }
+    treeNaming: Index.List new
+    isRefNaming ifTrue {
+      treeNaming add $naming
+    }
+    editors: Index.List new
+    values: Index.List new
+    about: Index.List new
+
+    // e.g. UI, Tap, then type: the package, the ref, then each slot, each opening the next
+    parts: input.path split "."
+    depth: parts length
+    packageName: parts first
+    at: ""
+    addTo: ""
+    pickedOwn: #false
+    kind: "ref"
+    icon: "package"
+    picked: Index.Ref new
+    parts do as=part index=i {
+      if i is 1 {
+        at: part
+        next
+      }
+      at: "{at}.{part}"
+      icon: kind
+      opens: kind is "ref"
+      if kind is "slot" {
+        opens: #true
+      }
+      if kind is "event" {
+        opens: #true
+      }
+      // code opens a column of its slots, its input, output and source, as a screen does its
+      // state and layout, only when one's picked, e.g. by Show in Index; picked itself, it's
+      // its editor
+      if kind is "code" {
+        if i < $depth {
+          opens: #true
+        }
+      }
+      if kind is "view" {
+        if i < $depth {
+          opens: #true
+        }
+      }
+      opens ifFalse {
+        next
+      }
+      target: Index.Program resolve path=$at
+      target ifAbsent {
+        next
+      }
+
+      // its own, declared here, not inherited, so it can be changed here
+      declared: Index.Mirror path of=$target
+      editable: declared is $at
+      adds: Index.List new
+      editable ifTrue {
+        adds add 1
+        addTo: at
+      }
+
+      // its rows, the next part picked among them
+      nextPlace: i + 1
+      chosen: parts at $nextPlace
+      kind: "none"
+      entries: Index.Mirror entries of=$target
+      rows: entries collect as=row {
+        // left out by a hidden link of its own, e.g. Sql.DurableTable, or where it's declared,
+        // however far up, e.g. Index.Ref's is and send on a todo
+        if self has list=$input.hidden item=$row.via {
+          next
+        }
+        if self has list=$input.hidden item=$row.from {
+          next
+        }
+        detail: row.detail
+        row.value ifPresent {
+          detail: row.value
+        }
+        selected: row.name is $chosen
+        selected ifTrue {
+          kind: row.kind
+          picked: row
+        }
+        inherited: #false
+        row.from ifPresent {
+          inherited: #true
+        }
+        path: "{at}.{row.name}"
+        own: #false
+        editable ifTrue {
+          inherited ifFalse {
+            own: #true
+          }
+        }
+        mine: Index.List new
+        own ifTrue {
+          mine add 1
+        }
+        selected ifTrue {
+          pickedOwn: own
+        }
+        Index.Ref new name=$row.name path=$path icon=$row.kind detail=$detail count=$row.count selected=$selected inherited=$inherited own=$own mine=$mine
+      }
+    }
+  }
+}

@@ -1,0 +1,400 @@
+// Decided: each change to the code dialect, before and after. Nothing's open; 2-proposed.kdl
+// and 5-launcher.kdl are real code written in it.
+//
+// What each word on a line is, by where it is and how it's written, as in Smalltalk:
+//   let todo = …          keeps what's after it as todo, = optional, or a block of them
+//   todo done=#true       sets a slot of the value or answer before it
+//   todo, todo.title      where a value goes, i.e. first, or after a keyword or an operator:
+//                         a variable, and a path through it, data and code slots alike, e.g.
+//                         order.items.first.sku
+//   Todo, Todo.Todo       a ref; a short name is found in its own package, then the ones it
+//                         links, then Index, e.g. List for Index.List
+//   self                  what the code was sent to, as this and self are everywhere
+//   todo open             after a value: a message
+//   title:                an input of a message, or a message to the code, e.g. if:
+//   next, break           alone on a line: a message to the code
+//   "Add", 12, #true      a value; a string is always quoted
+//   + - * / < > is        operators, between values
+//   { … }                 a block: code, a record's slots or a list's items, as its message says
+//   ;                     ends a message; the next is sent to the same receiver
+
+// 3. Cascades, as Smalltalk's and Finch's: a message ending in ; has the next sent to the same
+//    receiver, on its line or the next. KDL ends a node at ; as at a line's end, but keeps
+//    which it was, so a keyword after ; starts a message and one after a line's end continues
+//    one.
+cascades {
+  before {
+    columns add $tree
+    columns add $editor
+    columns add $values
+  }
+  after {
+    columns add: tree; add: editor; add: values
+    columns
+      add: tree;
+      add: editor;
+      add: values
+  }
+}
+
+// 4. Operators bind tighter than a keyword's value, and a path reads slots and answers a
+//    message that takes nothing, so a line chains, as Smalltalk's unary, binary and keyword
+//    messages do, and lines in order are Finch's sequence.
+chaining {
+  before {
+    n: files length
+    back: n - $i
+    place: back + 1
+    file: files at $place
+  }
+  after {
+    let file = files.reversed at: i
+    let next = parts at: i + 1
+  }
+}
+
+// 5. A keyword that isn't one of its message's inputs sends a message to all that's before
+//    it in that value, left to right, so messages nest without parentheses, which KDL doesn't
+//    have: if: takes if, then and else, so endsWith: is sent to file, the condition's. Every
+//    code slot declares its input, so which keywords are whose is never a guess.
+nesting {
+  before {
+    kdl: file endsWith ".kdl"
+    unless kdl {
+      next
+    }
+  }
+  after {
+    unless: file endsWith: ".kdl" then: { next }
+  }
+}
+
+// 6. if: then: else: and unless: then:, as Finch's if:, messages to the code that's running,
+//    in place of the if line and ifTrue and ifFalse. An else: on its own line continues the
+//    if: above it, since KDL ends a line at its closing brace. They'd be Index.Code slots,
+//    built in, so a program could read and override them like any other.
+if {
+  before {
+    selected ifTrue {
+      kind: row.kind
+    }
+    if kind is "code" {
+      opens: #true
+    }
+  }
+  after {
+    if: selected then: {
+      let kind = row.kind
+    }
+    else: {
+      let kind "none"
+    }
+    if: kind is "code" then: { let opens #true }
+  }
+}
+
+// 8. has: is a list's message like any other, no rule needed, and in: its other way round,
+//    for a value among several.
+has {
+  before {
+    if self has list=$input.hidden item=$row.via {
+      next
+    }
+  }
+  after {
+    if: input.hidden has: row.via then: { next }
+    if: kind in: "code" "view" then: { let opens #true }
+  }
+}
+
+// 9. ifAbsent:, isNothing and exists, as Smalltalk's ifNil:, isNil and notNil and Io's
+//    ifNil: a value's messages, given a value or a block to run only if it's needed.
+nothing {
+  before {
+    detail: row.detail
+    row.value ifPresent {
+      detail: row.value
+    }
+    inherited: #false
+    row.from ifPresent {
+      inherited: #true
+    }
+  }
+  after {
+    let detail = row.value ifAbsent: row.detail
+    let prompt = input.prompt ifAbsent: { Browser.NamePrompt new }
+    let inherited = row.from exists
+  }
+}
+
+// 10. for: in:, with at: for its place, collect: in: for a list of each block's answer, and
+//     select: in: for the items whose block answers true, next and break. for: takes the
+//     variable's name, not its value, since its input is a name.
+loops {
+  before {
+    parts do as=part index=i {
+      next
+    }
+    rows: entries collect as=row {
+      Index.Ref new name=$row.name
+    }
+  }
+  after {
+    for: part at: i in: parts {
+      next
+    }
+    let rows = collect: row in: entries {
+      Ref new name: row.name
+    }
+  }
+}
+
+// 11. Lists from KDL's own: the values after a keyword are a list when there's more than
+//     one, as a Rebol block's are, and a block's lines are each an item when a message asks
+//     for items, as Smalltalk's {…} is. JSON's objects are records and its arrays lists, so
+//     JSON is read and written with the same messages.
+lists {
+  before {
+    kinds: Index.List new
+    kinds add "ref"
+    kinds add "slot"
+  }
+  after {
+    let kinds = List of: "ref" "slot"
+    let columns = List of: {
+      Ref new name: "id" type: "integer"
+      Ref new name: "title" type: "text"
+    }
+  }
+}
+
+// e.g. POST /orders with
+//   {"customer": "Ana", "items": [{"sku": "A1", "price": 12.5, "qty": 2}, {"sku": "B7", "price": 4, "qty": 0}]}
+// answered with
+//   {"customer": "Ana", "lines": [{"sku": "A1", "total": 25}], "total": 25, "tags": ["new", "web"]}
+json {
+  before {
+    order: event.body
+    lines: Index.List new
+    total: 0
+    order.items do as=item {
+      unless item.qty > 0 {
+        next
+      }
+      lineTotal: item.price * $item.qty
+      line: Index.Ref new sku=$item.sku total=$lineTotal
+      lines add $line
+      total: total + $lineTotal
+    }
+    tags: Index.List new
+    tags add "new"
+    tags add "web"
+    Index.Ref new customer=$order.customer lines=$lines total=$total tags=$tags
+  }
+  after {
+    let order = event.body
+    let ordered = select: item in: order.items { item.qty > 0 }
+    let lines = collect: item in: ordered {
+      Ref new
+        sku: item.sku
+        total: item.price * item.qty
+    }
+    let total = lines sum: "total"
+    Ref new
+      customer: order.customer
+      lines: lines
+      total: total
+      tags: "new" "web"
+  }
+  // and JSON as text, e.g. a file or a column, its first item's sku read by path
+  text {
+    let order = text parseJson
+    let first = order.items.first.sku
+    order customer="Bo"
+    let text = order toJson
+  }
+}
+
+// 12. A record's slot set by a setter, 14, in place of the mirror, and a screen's state set
+//     the same way, in place of a variable that happens to share a state name's name.
+fields {
+  before {
+    Index.Mirror put in=$failure name="at" value=$at
+    effects: self openProjectSwitcher
+  }
+  after {
+    failure at=at
+    let effects = self openProjectSwitcher
+    state effects=effects
+  }
+}
+
+// 13. let keeps a value, as JavaScript's and Swift's, and BASIC's LET. KDL reads let todo = …
+// as a node named let with a property named todo, and keeps the rest of the line in order.
+// let todo = … again sets it again. The = is optional: let opens #true reads as a let block's
+// line does, its name then its value. When to write it is style, in docs/style.md.
+let {
+  let todo = self find id: input.id
+  let opens #true
+  let label "{when}  {failure.error}"
+  if: kind is "code" then: { let opens #true }
+}
+
+// 14. Inputs are name: value, a message's input, as decided. = is a setter, as Ruby names one
+// done=: a record's slot set, as todo.done = true is everywhere else. So = always sets,
+// let's a variable, a setter a slot, and : always passes. After a value, name=value sets its
+// slot, several at once, each value up to the next; after a message, they set its answer's,
+// e.g. a record new makes. A setter answers its record. Its value runs to the next setter or
+// the line's end, e.g. total=item.price * item.qty; what to put there is style, in docs/style.md.
+// Its value can't start a line or hold a block, as KDL won't put = there; a record too long
+// for one line takes its slots in a block, 15.
+setters {
+  before {
+    Index.Mirror put in=$failure name="at" value=$at
+    todo update done=$done
+    effects: self openProjectSwitcher
+    line: Index.Ref new sku=$item.sku total=$lineTotal
+  }
+  after {
+    failure at=at
+    todo done=#true title="Buy milk"
+    let effects = self openProjectSwitcher
+    state effects=effects
+    let line = Ref new sku=item.sku total=item.price * item.qty
+  }
+  // setting isn't saving: a stored record keeps it once it's sent update:, as today
+  saved {
+    todo done=#true
+    todo update: todo
+  }
+  // a long one: a message's inputs, on lines of their own below it, as decided
+  long {
+    let window = UI.Effect new
+      kind: "window"
+      program: "launcher"
+      screen: "Launcher.ProjectSwitcher.view"
+  }
+}
+
+// 15. Slots in a block, from JSON in KDL (kdl-org/kdl's JSON-IN-KDL.md): an object is a node
+// whose properties and children are its keys, a child named by its key, its value after it,
+// e.g. kind "window", and a child with a block of its own a nested object. So after a value
+// or a message, setters are its properties, on its line, and a block its slots, a line each,
+// for a record too long for one line. Which a block is, slots or code, is the message's to
+// say, as Rebol's are: new and a value with no message take slots, then: and for: take code,
+// as decided 11 has List of: take items. A name alone is a slot from the variable of that
+// name, as JavaScript's { own }; its value can be a message, as the line ends it.
+slots {
+  before {
+    line: Index.Ref new sku=$item.sku total=$lineTotal
+    window: UI.Effect new       kind="window"       program="launcher"       width=360
+  }
+  after {
+    let line = Ref new sku=item.sku total=item.price * item.qty
+    let window = UI.Effect new {
+      kind "window"
+      program "launcher"
+      width 360
+    }
+    // an existing record's slots set the same way, a setter on its line and the rest below
+    item detail=detail {
+      selected
+      own
+    }
+    // nested, as JSON's {"customer": "Ana", "address": {"city": "Oslo"}, "tags": ["new", "web"]}
+    Ref new {
+      customer "Ana"
+      address {
+        city "Oslo"
+      }
+      tags "new" "web"
+    }
+  }
+}
+
+// 16. let with a block keeps a variable a line, the same way: each line a name and its value, in
+// order, so a later one can read an earlier one, as Go's var ( … ) and Lisp's let* group
+// theirs. A long message in one goes on lines of its own below it, as decided. A block after
+// a keyword is that keyword's, e.g. ifAbsent: { … }; one after a name alone is a record's
+// slots.
+letBlock {
+  before {
+    let tree = self tree path: input.path open: input.open
+    let columns = List new
+    let prompt = input.prompt ifAbsent: { Browser.NamePrompt new }
+    let parts = input.path split: "."
+    let at = parts.first
+  }
+  after {
+    let {
+      tree self tree
+        path: input.path
+        open: input.open
+      columns List new
+      prompt input.prompt ifAbsent: { Browser.NamePrompt new }
+      parts input.path split: "."
+      at parts.first
+    }
+  }
+}
+
+// 17. in: a message, as and: is, with and:'s block, yours, run only if it's needed, as
+//    Smalltalk's and: [ … ]. and: isn't one of in:'s inputs, so by decided 5 it's sent to what
+//    kind in: "code" "view" answers; then: is one of if:'s, so it ends the condition. KDL
+//    gives a line one block, at its end, so with and:'s block on the if: line, then: starts
+//    the next, as else: does.
+in {
+  before {
+    opens: kind is "ref"
+    if kind is "slot" {
+      opens: #true
+    }
+    if kind is "code" {
+      if i < $depth {
+        opens: #true
+      }
+    }
+  }
+  after {
+    let opens = kind in: "ref" "slot" "event"
+    if: kind in: "code" "view" and: { i < parts.length }
+    then: {
+      let opens #true
+    }
+  }
+}
+
+// 18. Errors as messages: raise, as today, and try: catch:, the code's, in place of
+//     Index.Try run. catch: takes the error's variable's name, as for: takes its item's, and
+//     runs its block only if try:'s fails; on its own line, it continues the try: above it.
+errors {
+  before {
+    unread: Index.Try run {
+      failure: Run.Failure header text=$text
+    }
+    unread ifPresent {
+      next
+    }
+    Sql.RecordNotFound raise table=Todo.Todo id=9
+  }
+  after {
+    try: {
+      let failure = Run.Failure header text: text
+    }
+    catch: error {
+      next
+    }
+    Sql.RecordNotFound raise table: Todo.Todo id: 9
+  }
+}
+
+// 19. A list's places count from 1, as Smalltalk's, Lua's and a spreadsheet's do: its first
+//     item is at: 1, and for:'s at: is 1 for it.
+places {
+  after {
+    let first = parts at: 1
+    for: part at: i in: parts {
+      if: i is 1 then: { next }
+    }
+  }
+}

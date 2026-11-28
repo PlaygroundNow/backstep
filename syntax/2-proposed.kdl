@@ -1,0 +1,96 @@
+// The same lines as 1-today.kdl, in the fourth round's syntax: Smalltalk's messages, control
+// flow as messages to the code, let to keep a variable, and = to set a slot. The rules, each with its own
+// examples, are in 3-decided.kdl; the launcher's and browser's lines in 5-launcher.kdl.
+
+columns Index.Code {
+  (code)source { 
+    // what the columns are drawn from: the tree, and the field asking for a new name, if any
+    let {
+      tree self tree
+        path: input.path
+        open: input.open
+      prompt input.prompt ifAbsent: { Browser.NamePrompt new }
+      columns List new
+      refPrompt List new
+      editors List new
+      values List new
+      about List new
+    }
+    // a new ref's name is asked for beside the tree, the rest in their column; a list of it
+    // or none, since a list is how a view shows a part or not
+    if: prompt.kind in: "ref" "eventRef" then: {
+      refPrompt add: prompt
+    }
+
+    // e.g. UI, Tap, then type: the package, the ref, then each slot, each opening the next
+    let {
+      parts input.path split: "."
+      at parts.first
+      addTo ""
+      pickedOwn #false
+      kind "ref"
+      icon "package"
+      picked Ref new
+    }
+    for: part at: i in: parts {
+      if: i is 1 then: { next }
+      let at "{at}.{part}"
+      let icon = kind
+
+      // code opens a column of its slots, its input, output and source, as a screen does its
+      // state and layout, only when one's picked, e.g. by Show in Index; picked itself, it's
+      // its editor
+      let opens = kind in: "ref" "slot" "event"
+      if: kind in: "code" "view" and: { i < parts.length }
+      then: {
+        let opens #true
+      }
+      unless: opens then: { next }
+      let target = Program resolve: at
+      if: target isNothing then: { next }
+
+      // its own, declared here, not inherited, so it can be changed here
+      let declared = Mirror path of: target
+      let editable = declared is at
+      let adds = List new
+      if: editable then: {
+        adds add: 1
+        let addTo = at
+      }
+
+      // its rows, the next part picked among them
+      let chosen = parts at: i + 1
+      let kind "none"
+      let rows = collect: row in: Mirror entries of: target {
+        // left out by a hidden link of its own, e.g. Sql.DurableTable, or where it's declared,
+        // however far up, e.g. Index.Ref's is and send on a todo
+        if: input.hidden has: row.via then: { next }
+        if: input.hidden has: row.from then: { next }
+
+        let inherited = row.from exists
+        let own = editable and: inherited.not
+        let selected = row.name is chosen
+        if: selected then: {
+          let kind = row.kind
+          let picked = row
+          let pickedOwn = own
+        }
+        let mine = List new
+        if: own then: { mine add: 1 }
+
+        // a row, its slots a block, a line each, as JSON in KDL writes an object's keys; a
+        // name alone is a slot from the variable of that name, as JavaScript's { own }
+        Ref new path="{at}.{row.name}" {
+          name row.name
+          icon row.kind
+          detail row.value ifAbsent: row.detail
+          count row.count
+          selected
+          inherited
+          own
+          mine
+        }
+      }
+    }
+  }
+}

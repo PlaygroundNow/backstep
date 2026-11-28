@@ -1,0 +1,58 @@
+// The package for sending text messages through Twilio's API with the host's [Host.Http](Host.Http)
+// `fetch`. Its credentials are the host's secrets, so they're never in a package.
+package Twilio "@indexes/core/index" "@indexes/core/host"
+
+// A Twilio account, as the names of the secrets that hold its credentials, e.g. environment
+// variables on the CLI, and its API. A ref that links it can name others, e.g. for a second
+// account.
+Account Index.Ref \
+  sid="TWILIO_ACCOUNT_SID" \
+  token="TWILIO_AUTH_TOKEN" \
+  from="TWILIO_FROM" \
+  api="https://api.twilio.com/2010-04-01" {
+
+  // Sends a text, and answers Twilio's message, e.g. its `sid` and `status`.
+  sendMessage Index.Code {
+    input {
+      // The phone number to send to, e.g. `+18085550100`.
+      to Index.String
+      // The text to send.
+      body Index.String
+    }
+    output Index.Ref
+
+    (code)source {
+      let {
+        sid Host.Secrets read name: self.sid
+        token Host.Secrets read name: self.token
+        from Host.Secrets read name: self.from
+      }
+      if: sid isNothing then: { NotConfigured raise secret: self.sid }
+      if: token isNothing then: { NotConfigured raise secret: self.token }
+
+      // Twilio takes a form, and basic auth with the account's sid and token
+      let {
+        auth "{sid}:{token}" base64
+        to input.to urlEncoded
+        text input.body urlEncoded
+        sender from urlEncoded
+      }
+      let headers = Ref new {
+        Authorization "Basic {auth}"
+        Content-Type "application/x-www-form-urlencoded"
+      }
+      let response = Host.Http fetch url: "{self.api}/Accounts/{sid}/Messages.json" method: "POST" headers: headers body: "To={to}&From={sender}&Body={text}"
+      let message = response.body parseJson
+      unless: response.status atMost: 299 then: {
+        SendFailed raise status: response.status message: message.message
+      }
+      message
+    }
+  }
+}
+
+// The error of no credentials in the host's secrets, e.g. `TWILIO_ACCOUNT_SID` unset.
+NotConfigured Index.Ref
+
+// The error of Twilio refusing a text, e.g. status 400 and its message, an invalid `To` number.
+SendFailed Index.Ref

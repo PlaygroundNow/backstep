@@ -1,0 +1,71 @@
+// The package that reads a `(ui)` layout with the parse dialect, e.g. `Todo.Todo.view.layout`. It's
+// a first dialect written in code.
+package Outline "@indexes/core/index" "@indexes/core/kdl" "./todo"
+
+// The code that lists a layout's parts and checks its buttons.
+Outline Index.Ref {
+  // Each part's name, in order, depth first, and each `on-…` handler's, without the code inside it.
+  parts Index.Code {
+    input {
+      // A layout, e.g. `Todo.Todo.view.layout`.
+      nodes
+    }
+    output Index.List
+
+    (parse)source {
+      rule part {
+        one-of {
+          // a handler holds code, not parts
+          on-* as=handler {
+            keep { handler.name }
+          }
+          skip as=node {
+            keep { node.name }
+            into {
+              any {
+                use part
+              }
+            }
+          }
+        }
+      }
+
+      any {
+        use part
+      }
+    }
+  }
+
+  // Each button's label, which must be a string, in a layout's rows.
+  buttons Index.Code {
+    input {
+      // A layout, e.g. `Todo.Todo.view.layout`.
+      nodes
+    }
+    output Index.List
+
+    (parse)source {
+      rule part {
+        one-of {
+          button Index.String as=b {
+            keep {
+              b.arguments get: "1"
+            }
+          }
+          on-*
+          skip {
+            into {
+              any {
+                use part
+              }
+            }
+          }
+        }
+      }
+
+      any {
+        use part
+      }
+    }
+  }
+}

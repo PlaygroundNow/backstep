@@ -1,0 +1,48 @@
+{
+  // KDL as the browser's code part highlights it (web/parts.js), by the grammar in
+  // .vscode/kdl: dark themes' colors, and light themes' below
+  "editor.tokenColorCustomizations": {
+    "textMateRules": [
+      // node names, e.g. row or x: in code
+      {"scope": "source.kdl entity.name.tag", "settings": {"foreground": "#569cd6"}},
+      // type annotations, e.g. (ui)
+      {"scope": "source.kdl storage.type.annotation", "settings": {"foreground": "#c586c0"}},
+      // properties' names, e.g. comment=
+      {"scope": "source.kdl entity.other.attribute-name", "settings": {"foreground": "#dcdcaa"}},
+      // paths, e.g. Index.String
+      {"scope": "source.kdl entity.name.type.path", "settings": {"foreground": "#4ec9b0"}},
+      // bound values, e.g. $todo.title
+      {"scope": "source.kdl variable.other.bound", "settings": {"foreground": "#9cdcfe"}},
+      // strings, and bare values of properties, e.g. style=faint
+      {"scope": ["source.kdl string", "source.kdl string constant.character.escape"], "settings": {"foreground": "#a5d6ff"}},
+      // numbers, and #true, #false, #null
+      {"scope": ["source.kdl constant.numeric", "source.kdl constant.language"], "settings": {"foreground": "#b5cea8"}},
+      // comments, /- too
+      {"scope": "source.kdl comment", "settings": {"foreground": "#7f848e", "fontStyle": "italic"}},
+      // braces, = and \
+      {"scope": ["source.kdl punctuation", "source.kdl keyword.operator"], "settings": {"foreground": "#9a9a9a"}}
+    ],
+    "[*Light*]": {
+      "textMateRules": [
+        // node names, e.g. row or x: in code
+        {"scope": "source.kdl entity.name.tag", "settings": {"foreground": "#0000c0"}},
+        // type annotations, e.g. (ui)
+        {"scope": "source.kdl storage.type.annotation", "settings": {"foreground": "#af00db"}},
+        // properties' names, e.g. comment=
+        {"scope": "source.kdl entity.other.attribute-name", "settings": {"foreground": "#795e26"}},
+        // paths, e.g. Index.String
+        {"scope": "source.kdl entity.name.type.path", "settings": {"foreground": "#267f99"}},
+        // bound values, e.g. $todo.title
+        {"scope": "source.kdl variable.other.bound", "settings": {"foreground": "#001080"}},
+        // strings, and bare values of properties, e.g. style=faint
+        {"scope": ["source.kdl string", "source.kdl string constant.character.escape"], "settings": {"foreground": "#0a3069"}},
+        // numbers, and #true, #false, #null
+        {"scope": ["source.kdl constant.numeric", "source.kdl constant.language"], "settings": {"foreground": "#098658"}},
+        // comments, /- too
+        {"scope": "source.kdl comment", "settings": {"foreground": "#8a8f98", "fontStyle": "italic"}},
+        // braces, = and \
+        {"scope": ["source.kdl punctuation", "source.kdl keyword.operator"], "settings": {"foreground": "#6a6a6a"}}
+      ]
+    }
+  }
+}

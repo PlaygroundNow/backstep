@@ -1,0 +1,128 @@
+// A todo list, which keeps [todos](Todo.Todo) in a table, has a [screen](Todo.Todo.view) to add and
+// tick them off, and sends a text when one comes due.
+package Todo \
+  "@indexes/core/index" \
+  "@indexes/core/events" \
+  "@indexes/core/sql" \
+  "@indexes/core/scheduled" \
+  "@indexes/core/twilio" \
+  "@indexes/core/ui"
+
+// Something to do, and when it's due. It's a table in the host's database, so each todo is a
+// record, and a scheduled table, so an event fires when one comes due.
+Todo Sql.DurableTable Scheduled.Table \
+  remind_to="+18085550100" {
+
+  // The task to do, e.g. `"Call Ana"`. It's one of the todo's data slots, which are its columns.
+  title Sql.Text
+  done Sql.Boolean default=#false
+  // When the todo is due, if ever. [Scheduled.At](Scheduled.At) is what makes the table fire an
+  // event then.
+  due Sql.Timestamp Scheduled.At
+  created_at Sql.Timestamp {
+    default Sql.Now
+  }
+
+  // The event slot for a todo's due time coming. It runs [remind](Todo.Todo.remind) on the todo.
+  evt_scheduled Scheduled.Scheduled Todo.Todo.remind
+  // The event slot that answers `GET /todos` with the todos still to do, as JSON.
+  evt_http_get Events.HTTP Todo.Todo.open method=GET path="/todos"
+
+  // The todos' screen. A slot that links [UI.View](UI.View) is a screen, on the ref it's in. Its
+  // state is its own slots, and its layout is in the ui dialect.
+  view UI.View {
+    // The screen's own state, held where it's drawn. A name has a default, or links a call, whose
+    // answer it starts with, so the screen can be sent with its data already loaded.
+    state {
+      draft Index.String default=""
+      todos Todo.Todo.open
+    }
+
+    (ui)layout {
+      // centered: a spacer either side takes the room left over
+      row {
+        spacer
+        column width=400 gap=8 {
+          title "My Todos"
+          text "I finally did it! I made a language of my own and it's quite concise."
+          spacer
+
+          // side by side, or one under the other on a compact screen
+          row gap=8 compact="column" {
+            field draft placeholder="What needs doing?"
+            button "New Todo" {
+              on-tap {
+                // done: #false until a column's default applies on create
+                self create title: draft done: #false
+                let draft ""
+                let todos = self open
+              }
+            }
+          }
+
+          list empty="Nothing to do" {
+            for: todo in: todos {
+              row gap=12 {
+                checkbox todo.done {
+                  on-change {
+                    self toggle id: todo.id
+                    let todos = self open
+                  }
+                }
+                text todo.title
+                text todo.due style="faint" format="relative"
+              }
+            }
+          }
+
+          text "{todos.length} left" style="faint"
+        }
+        spacer
+      }
+    }
+  }
+
+  // The todos still to do, soonest first. It's a code slot that links
+  // [findMany](Sql.DurableTable.findMany) and gives it its input.
+  open Todo.Todo.findMany {
+    input order_by=due {
+      not done=#true
+    }
+  }
+
+  sync Todo.Todo.open
+
+  // Flips a todo between done and not, and answers it.
+  toggle Index.Code {
+    input {
+      // The todo's id.
+      id Index.Number
+    }
+    output Todo.Todo
+
+    (code)source {
+      let todo = self find id: input.id
+      let done = not: todo.done
+      self update id: input.id done: done
+    }
+  }
+
+  // Texts a todo's title when it's due, unless it's done by then.
+  remind Index.Code {
+    input Scheduled.Scheduled {
+      data Scheduled.Scheduled.data {
+        row Todo.Todo
+      }
+    }
+
+    (code)source {
+      // get the todo from sqlite
+      let todo = self find id: input.data.row.id
+
+      // if already done, don't remind
+      if: todo.done then: { return }
+
+      Twilio.Account sendMessage to: self.remind_to body: "Due now: {todo.title}"
+    }
+  }
+}

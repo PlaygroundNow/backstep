@@ -1,0 +1,367 @@
+// The package of parts a screen in the ui dialect is made of, one ref each. A part's properties are
+// its slots, e.g. `row gap=8` for [Parts.Row.gap](Parts.Row.gap). A part's value is its node's
+// first argument, e.g. `"Add"` or `todo.title`. A bare name is bound to a value, and `{x}` is
+// filled in. A part that holds others takes them as its children.
+package Parts "@indexes/core/index"
+
+// The base of every part, like a plain view that every other kind of view builds on. It says how
+// much room the part has in a row, its inset, and a style of its screen's theme, e.g. `column
+// style="card"`.
+Part Index.Ref {
+  // The part's share of a row's room, e.g. `grow=2` for twice the rest. It's `1` by default.
+  grow Index.Number Index.Optional
+  // The part's width in points, kept, e.g. `width=200`.
+  width Index.Number Index.Optional
+  // The points the part is set in from the left, e.g. `inset=24` for a tree's nested entries.
+  inset Index.Number Index.Optional
+  // The style of its screen's theme the part takes, e.g. `card`, a raised surface.
+  style Index.String Index.Optional
+  // `#true` when the part is the one chosen, shown by its style's `selected`.
+  selected Index.Boolean Index.Optional
+  // An icon of its screen's theme, by name, e.g. `icon="code"`, which the theme maps to an SF
+  // Symbol and a color.
+  icon Index.String Index.Optional
+  // The code that runs when the part is clicked or tapped. Any part takes it, e.g. a row or a pane,
+  // as a button does. The keys held come as `modifiers`, e.g. `command`.
+  on-tap
+}
+
+// The children of a layer, drawn over the screen. They don't take its place or its room, and they
+// let the pointer through to what's under them.
+//
+// A layer goes at one of the screen's corners or edges, e.g. `layer align="bottom-leading" { text …
+// }`, or over another part, as big as it is, e.g. `layer over=hovered.at { column style="outline"
+// }`. A renderer draws it as the platform layers views, e.g. a `ZStack` or an overlay in SwiftUI, a
+// fixed box on the web.
+Layer Parts.Part {
+  // The place on the screen the layer goes: `top-leading`, `top`, `top-trailing`, `leading`,
+  // `center`, `trailing`, `bottom-leading`, `bottom` or `bottom-trailing`.
+  align Index.String Index.Optional
+  // The part the layer covers, by its `at`, as `on-hover` and `on-click` give it, e.g.
+  // `hovered.at`. It's drawn nowhere if that part isn't drawn.
+  over Index.String Index.Optional
+}
+
+// Parts one under another, its children, e.g. `column gap=8 { title "Todos"; for: todo in: todos {
+// … } }`.
+Column Parts.Part {
+  // The points between its parts, e.g. `gap=8`. It's `0` by default.
+  gap Index.Number Index.Optional
+  // The scrolling of the column. `#true` makes a column scroll in the room it's given, e.g. a
+  // page's that's taller than its window, `column scrolls=#true { … }` around it all. `#false`
+  // makes a column in a row take the row's height without scrolling, so its spacers share it, e.g.
+  // a logo centered in a window's side. A column in a row scrolls on its own by default, and any
+  // other doesn't.
+  scrolls Index.Boolean Index.Optional
+}
+
+// Parts beside one another, its children, e.g. `row gap=8 { field draft; button "Add" { on-tap { …
+// } } }`. Columns in a row share its room, by `grow` or `width`.
+Row Parts.Part {
+  // The points between its parts, e.g. `gap=8`. It's `0` by default.
+  gap Index.Number Index.Optional
+  // `top` or `bottom` lines its parts up along that edge, e.g. an icon at the top of a tall field
+  // beside it. They're centered by default.
+  align Index.String Index.Optional
+  // `column` stacks its parts on a compact screen. [UI.Renderer](UI.Renderer) says when that is,
+  // e.g. narrower than 480px on the web.
+  compact Index.String Index.Optional
+}
+
+// The room left over in a row or column. Its spacers share it by `grow`, as SwiftUI's `Spacer`
+// does, e.g. `row { spacer; column width=200 { … }; spacer }` to center the column, or `row { title
+// "Todos"; spacer; button "Add" }` to push the button to the end.
+Spacer Parts.Part
+
+// A heading, e.g. `title "Todos"`.
+Title Parts.Part {
+  // The heading's text, e.g. `"Todos"` or `screen.name`.
+  value Index.String
+  // The text dimmed after the heading, e.g. a path's rest, `.evt_http.handler` after `CareHub -
+  // JotForm`.
+  detail Index.String Index.Optional
+}
+
+// The parts of another slot in the ui dialect, a fragment, drawn in its place, e.g. `include
+// Browser.Browser.toolbar`. A screen can then be split into slots, and screens can share a
+// fragment.
+//
+// Its properties are names the fragment reads and its actions close over, e.g. `include
+// Browser.Browser.column column=picked`. The fragment reads the screen's names too, e.g. a list's
+// `item`. Its handlers run on the screen's ref, with the screen's state.
+Include Parts.Part {
+  // The fragment's path, e.g. `Browser.Browser.toolbar`.
+  value Index.String
+}
+
+// A picture, by its address, e.g. `image "https://…/logo.png"`, or one of the renderer's own by
+// name, e.g. `image "backstep" size=128` for `web/images/backstep.svg`, the app's logo. The web
+// renderer draws both. The macOS one draws only its own so far.
+Image Parts.Part {
+  // The picture's address, e.g. `https://…/logo.png`, or its name, e.g. `backstep`.
+  value Index.String
+  // The points wide and high the picture is, e.g. `128`. It's `64` by default.
+  size Index.Number Index.Optional
+}
+
+// A line of text, e.g. `text todo.title style="faint"`. In a row, it's cut short when there's no
+// room.
+Text Parts.Part {
+  // The text's value, e.g. `todo.title` or `"Due {todo.due}"`.
+  value Index.String
+  // A style of the screen's theme, as [UI.Theme](UI.Theme)'s `styles` name them, e.g. `faint`,
+  // dimmed, for a summary or status.
+  style Index.String Index.Optional
+  // The format of the text: `relative`, a time as from now, e.g. `"in 2 hours"`, or `markdown`,
+  // e.g. a ref's comment, with its paragraphs, lists, code and links, each to a path, e.g.
+  // `[Launcher](Launcher)`, which runs its `on-link`.
+  format Index.String Index.Optional
+  // The code run when a link in its markdown is clicked, with the link's path as `link`, e.g. going
+  // there.
+  on-link
+}
+
+// One line of text the user enters, e.g. `field draft placeholder="New todo"`. Enter taps the
+// button in the same row.
+Field Parts.Part {
+  // The state name it sets as the user types, e.g. `draft`. What's typed stays through a redraw
+  // unless the program changes it.
+  value Index.String
+  // The text shown while it's empty, e.g. `"New todo"`.
+  placeholder Index.String Index.Optional
+  // `#true` when the text runs over many lines, e.g. a comment, which grows as it's typed.
+  multiline Index.Boolean Index.Optional
+  // `#true` when it has a border. `#false` is for no border, text edited in place, e.g. a comment.
+  bordered Index.Boolean Index.Optional
+  // The code that runs when what's typed is done, on Enter or when the field's left, e.g.
+  // committing a value. Without it, Enter taps the button in the same row.
+  on-submit
+  // The code run on Escape, or when the field's left with what's typed unchanged, e.g. clicked
+  // off, e.g. leaving a new slot's name unmade.
+  on-cancel
+  // The code run as it's typed in, once typing pauses, e.g. searching what's typed for a picker
+  // below it.
+  on-change
+  // `#true` when it takes the keyboard's focus when it's drawn, e.g. a new slot's name.
+  focused Index.Boolean Index.Optional
+}
+
+// Many lines of text the user edits as code, highlighted as KDL. It takes the window's height below
+// it and scrolls within it, e.g. `code text line=line { on-save { … } }`. The web renderer uses
+// CodeMirror.
+Code Parts.Part {
+  // The state name it sets as the user types, e.g. `text`.
+  value Index.String
+  // The line to scroll to and put the cursor on, e.g. `line`. There's none by default.
+  line Index.Number Index.Optional
+  // With `line`, the column to put the cursor at on it, from 1, e.g. at the end of a property. It's
+  // the line's start by default.
+  column Index.Number Index.Optional
+  // `#true` when it takes the keyboard's focus as it's scrolled to its line, so typing goes where
+  // its cursor is, e.g. a source opened to edit by a double-click. Otherwise it takes it only once
+  // it's clicked into.
+  focused Index.Boolean Index.Optional
+  // With `line`, the last of the lines to highlight, from `line` through it, e.g. a part that was
+  // option-clicked. The highlight stays until the user clicks or types in it. None by default.
+  through Index.Number Index.Optional
+  // The palette's color the highlight takes, e.g. `failed` for a line that failed. It's `selected`
+  // by default.
+  mark Index.String Index.Optional
+  // A line an arrow points at in its gutter, in the palette's `pointer` color, e.g. where a
+  // debugged run is stopped. None by default.
+  pointer Index.Number Index.Optional
+  // The code run when the user saves, command-s on Apple platforms and control-s elsewhere, e.g.
+  // the browser's commit.
+  on-save
+}
+
+// A button, e.g. `button "Add" { on-tap { … } }`.
+Button Parts.Part {
+  // The button's label, e.g. `"Add"` or `ref.name`.
+  value Index.String
+  // A style of the screen's theme. `link` reads as a link, `tree` as an entry in a tree, e.g. the
+  // browser's packages, and `action` as a wide button with its icon, e.g. a welcome window's Add
+  // Project…. Each is shaped so and looks as its theme says. It's a plain button by default.
+  style Index.String Index.Optional
+  // `#true` when it's the one chosen, e.g. `selected=ref.selected`, shown highlighted with
+  // `style="tree"`.
+  selected Index.Boolean Index.Optional
+  // The text saying what the button does, shown when the pointer rests on it, e.g. for a button
+  // that's only an icon.
+  tooltip Index.String Index.Optional
+  // `#true` when it can be tapped. `#false` shows it greyed out, e.g. `back` with nowhere to go
+  // back to.
+  enabled Index.Boolean Index.Optional
+  // A key that taps it, e.g. `shortcut="mod+s"`. `mod` is command on Apple platforms and control
+  // elsewhere. Shift and alt work too, e.g. `"mod+shift+s"`. It needs a renderer that has
+  // [UI.Renderer.shortcuts](UI.Renderer.shortcuts).
+  shortcut Index.String Index.Optional
+  // The code run when it's tapped, which can set the screen's state by name, e.g. `let todos = self
+  // open`.
+  on-tap
+}
+
+// A box checked or not, e.g. `checkbox todo.done { on-change { … } }`.
+Checkbox Parts.Part {
+  // `#true` when it's checked, e.g. `todo.done`.
+  value Index.Boolean
+  // The code run when the user checks or unchecks it, e.g. `self toggle id: todo.id`.
+  on-change
+}
+
+// Rows one under another, its children, usually a `for:`'s, e.g. `list gap=4 empty="Nothing to do"
+// { for: todo in: todos { row { … } } }`. It holds parts as a column does, and shows its `empty`
+// text when it has none. Looping is `for:`'s, so a list only says how its rows look.
+//
+// In a row, the renderer lays its children out in the row instead, sharing its room, e.g. cards
+// side by side, which `compact="column"` stacks on a phone. The web renderer does this so far.
+List Parts.Part {
+  // The text shown, faint, when the list has no children, e.g. `"Select a ref"`.
+  empty Index.String Index.Optional
+  // The points between its children, e.g. `gap=8`. It's `2` by default.
+  gap Index.Number Index.Optional
+}
+
+// The window's toolbar, with its title and its buttons, e.g. `toolbar { title "UI - Tap"
+// icon="event"; button "Back" icon="back" { on-tap { … } } }`.
+//
+// On macOS it's the window's own, in its title bar, tinted by the theme's `bar`, as tall as its
+// theme's `toolbar` style says. On the web, it's a bar across the top. In a screen drawn inside
+// another, by a `screen` part, it's a bar across that screen's top.
+Toolbar Parts.Part {
+  // `#true` when it's a tall toolbar, e.g. the browser's, by its style's `large`. It's compact by
+  // default.
+  large Index.Boolean Index.Optional
+}
+
+// Another screen drawn in its place, with its own state, actions and theme, as if in a window of
+// its own, e.g. `screen "Todo.Todo.view" width=393 height=852`, a phone's, in `Browser.Preview`.
+// Given a size, it's drawn at that size, centered and scaled down to fit the room it's given.
+// Without one, it fills it.
+Screen Parts.Part {
+  // The screen, by its path, e.g. `Todo.Todo.view`, of the same program.
+  value Index.String
+  // Its width in points, e.g. `393`. `0` or none fills the room.
+  width Index.Number Index.Optional
+  // Its height in points, e.g. `852`. `0` or none fills the room.
+  height Index.Number Index.Optional
+  // `#true` when its window fits it, at its ideal size, once it's first drawn, e.g. a preview of a
+  // fragment, as small as it can be.
+  fits Index.Boolean Index.Optional
+}
+
+// Panes side by side. They scroll sideways, with the last scrolled into view, e.g. Miller columns.
+// Each is a pane, and a `for:`'s can be among them, e.g. `columns { pane { … }; for: column in:
+// columns { pane { … } } }`.
+Columns Parts.Part {
+}
+
+// A column of columns, like a panel, with a header, what it holds, which scrolls, and a footer,
+// e.g. `pane width=300 style="card" { header { … }; list … ; footer { … } }`. The user can resize
+// it by its right edge, and the renderer keeps its width under its key, for that window.
+Pane Parts.Part {
+  // `#true` when the pane covers the one before it in its columns. It covers all of it but its
+  // columns style's `peek`, which narrows to it, e.g. a Miller column with a row picked, so the
+  // panes after it have the room. It opens again when it's `#false`. Its style's `stacked` styles
+  // it then, e.g. a shadow at its edge.
+  stacked Index.Boolean Index.Optional
+  // The key its width is kept under, e.g. `column.path`. It's its place by default.
+  key Index.String Index.Optional
+}
+
+// The header of a pane, shown at its top and not scrolling with it.
+Header Parts.Part {
+}
+
+// The footer of a pane, shown at its foot and not scrolling with it, e.g. a ref's links in a well.
+Footer Parts.Part {
+}
+
+// A row of a list, with an icon, a label, a detail and a count, e.g. `entry row.name icon=row.icon
+// detail=row.detail count=row.count selected=row.selected { on-tap { … } }`. A tap picks it. It's
+// drawn in its theme's `entry` style.
+Entry Parts.Part {
+  // The entry's label, e.g. `row.name`.
+  value Index.String
+  // The text dimmed at its right, e.g. `Code` or a value.
+  detail Index.String Index.Optional
+  // A second line under its label, dimmed, e.g. a project's folder. Its icon is drawn larger beside
+  // both.
+  note Index.String Index.Optional
+  // `#true` when it shows all of its label and note, on as many lines as they take, in place of
+  // cutting them short, e.g. a variable and its value.
+  wraps Index.Boolean Index.Optional
+  // The count at its far right, e.g. how many slots it holds.
+  count Index.Number Index.Optional
+  // Its state, `open` or `closed`, for a tree's entry that holds others, e.g. a package.
+  disclosure Index.String Index.Optional
+  // `#true` when it's one inherited, shown in its theme's `inherited` style.
+  inherited Index.Boolean Index.Optional
+  // `#true` when its label and note are shown as code: in its theme's monospace, colored
+  // by their KDL tokens as code's editor colors them, e.g. a debugger's variable, `orders =
+  // Index.List (6)`, or the line a frame runs next. Each is cut off at its end.
+  code Index.Boolean Index.Optional
+  // An icon at its far right that's a button of its own, e.g. `eye` for a link's slots shown, with
+  // `on-accessory`.
+  accessory Index.String Index.Optional
+  // The code run when it's picked.
+  on-tap
+  // The code run when its accessory's tapped, e.g. hiding a link's slots.
+  on-accessory
+  // The code run when it's tapped twice, on the second tap, in place of `on-tap`, which ran on the
+  // first, e.g. opening its source.
+  on-double-tap
+}
+
+// A part's right-click menu, its items and dividers, e.g. `entry row.name { menu { item "Copy path"
+// { on-choose { … } }; divider; item "Remove" { … } } }`, or a pane's, for its empty space. A menu
+// within a menu is a submenu.
+Menu Parts.Part {
+}
+
+// An entry in a menu, e.g. `item "Rename" icon="pencil" { on-choose { … } }`.
+Item Parts.Part {
+  // The item's label.
+  value Index.String
+  // The code run when it's chosen.
+  on-choose
+}
+
+// A line between a menu's items.
+Divider Parts.Part {
+}
+
+// A small window by the part it's in, while it's drawn, e.g. by a toolbar's button, in an `if:`:
+// `button "" icon="appearance" { on-tap { … }; if: theming then: { popover width=240 { … } } }`.
+//
+// On macOS it's the platform's popover, on the web a box below the part. Clicking away runs its
+// `on-dismiss`, which leaves it drawn until its condition's false. It's drawn in its theme's `popover`
+// style.
+Popover Parts.Part {
+  // The points between its parts. It's `10` by default.
+  gap Index.Number Index.Optional
+  // The code run when the user clicks away from it, e.g. emptying the list it's in.
+  on-dismiss
+}
+
+// A dialog over the screen while it's drawn, e.g. one asking first, for a confirm that may be
+// there: `for: confirm in: confirms { sheet { title …; row { button "Cancel" …; button "Remove" … }
+// } }`.
+Sheet Parts.Part {
+}
+
+// The keys the screen answers wherever the window's focus is, each a `key` part, e.g. `keys { key
+// "mod+[" { on-press { … } }; key "down" { on-press { … } } }`. A key without `mod` is left to a
+// field or code being typed in.
+Keys Parts.Part {
+}
+
+// A key and what it does, e.g. `key "mod+k" { on-press { … } }`. It's `up`, `down`, `left`,
+// `right`, `enter`, `delete`, `escape`, or a character. It can follow `mod`, which is command on
+// Apple's platforms and control elsewhere, `shift` and `alt`, each joined with `+`.
+Key Parts.Part {
+  // The key, e.g. `mod+shift+n`.
+  value Index.String
+  // The code run when it's pressed.
+  on-press
+}

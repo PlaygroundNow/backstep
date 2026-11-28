@@ -1,0 +1,32 @@
+<!doctype html>
+<!-- A page of any site with a Backstep view in it: the script from the program serving the view,
+     then a <bs-view> where it goes, its src the view's URL, as /ui/<view> serves it as an app.
+     Here, the todo example served by `bs serve example/todo.kdl`, at todo.localhost:8787, on a
+     page served from anywhere else, e.g. `python3 -m http.server 8800` in this folder. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>A page with a Backstep view</title>
+    <script type="module" src="http://todo.localhost:8787/web/backstep.js"></script>
+    <style>
+      body {
+        font-family: Georgia, serif;
+        max-width: 720px;
+        margin: 40px auto;
+        padding: 0 16px;
+      }
+      bs-view {
+        border: 1px solid #ccc;
+        border-radius: 8px;
+        overflow: hidden;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>My site</h1>
+    <p>Everything here is the site's own, but the todos below, which are a view of a Backstep program.</p>
+    <bs-view src="http://todo.localhost:8787/ui/Todo.Todo.view"></bs-view>
+    <p>Its look is its theme's, in a shadow root of its own, so the site's styles don't reach it.</p>
+  </body>
+</html>

@@ -1,0 +1,2184 @@
+// The package of screens, and of the protocol between them and the renderers that draw them,
+// whatever the platform: the web, iOS or the macOS app.
+//
+// The runtime answers what to draw. A renderer draws it and sends back what the user did. A host
+// carries the two over what it has.
+package UI "@indexes/core/index" "@indexes/core/kdl" "@indexes/core/events" "@indexes/core/browser" "@indexes/core/parts"
+
+// The ui dialect, which reads a screen's layout, e.g. `Todo.Todo.view`'s `(ui)layout`. Its screen
+// is a [UI.View](UI.View). A node is a part: its values are what it shows, its properties are how,
+// and its children are what it holds. Each kind of part is a ref in [Parts](Parts), and its
+// properties are its slots, e.g. [Parts.Row.gap](Parts.Row.gap).
+//
+// `for:`, `if:`, `unless:` and `else:` are written and mean what they do in code, and draw their
+// parts in their place, with no part of their own, e.g. `for: column in: shown.columns { … }` in a
+// `columns`, or `if: commenting then: { field … }` then `else: { text … }`. A word ending in `:` is
+// always one of these, a message, never a part. Their values are names, as a part's are, so a
+// condition worked out in code is kept in the state first.
+//
+// A bare name, e.g. `todos`, binds a part to a value, so it shows the value as it changes. A quoted
+// one, `"todos"`, is text, and `{x}` fills one into quoted text. An `on-…` child holds the `(code)`
+// its event runs, e.g. `on-tap`. The code runs on the ref the screen's on, which is `self` in its
+// code, and it can set the screen's state by name, e.g. `let todos = self open`, which redraws what
+// shows it.
+//
+// The parts so far:
+//
+// - `on-load` is code that runs when the screen opens, after its state is filled, and `on-redraw`
+// runs when it's drawn again.
+// - `on-delay "2s"` on a part runs once that long after the part's drawn, as `setTimeout` does,
+// e.g. a toast clearing itself. Its duration is read as [UI.Duration](UI.Duration) reads it, and
+// can be bound, e.g. `on-delay toast.delay`. A
+// redraw keeps the wait it started, and a part no longer drawn stops waiting. With `hold=#true`
+// it waits while the pointer's over the part, and starts its wait again when it leaves, e.g. so
+// a toast stays while its text is selected.
+// - `on-hover` and `on-click` go at its top, for the pointer anywhere on it, as
+// [UI.Screen](UI.Screen)'s actions say.
+// - `layer` is parts over the screen, at a corner or over another part. It lets the pointer
+// through to what's under it, e.g. an outline over a part, unless it's `interactive=#true`,
+// e.g. a toast, whose parts take it: hovered, clicked, inspected and their text selected.
+// - `column` and `row` are parts one under or beside another, with a `gap`, and `compact="column"`
+// for a row that stacks on a compact screen.
+// - `spacer` is the room left in a row or column, so `row { spacer; column width=200 { … }; spacer
+// }` centers the column.
+// - `title` and `text` show text. `field` is text the user enters into a state name, e.g. `field
+// draft`.
+// - `code` is many lines of text, e.g. `code text line=line`, scrolled to its line, with `on-save`
+// for command-s.
+// - `button` has `on-tap`, and `checkbox` is a boolean, with `on-change`.
+// - `screen` is another screen drawn in its place, e.g. a preview's.
+// - `list` holds rows, with a `gap`, and `empty` for when it has none, e.g. `list empty="Nothing to
+// do" { for: todo in: todos { … } }`.
+// - `include` draws the parts of another slot in the ui dialect in its place, e.g. `include
+// Browser.Browser.toolbar`, so a long screen is split into fragments, one slot each.
+//
+// A fragment named by its path is a part made in the index, written as a built-in part is, e.g.
+// `Wavechi.Order.card order=order`, with its properties as names it reads and its first value as
+// `value`. It's drawn as `include` draws it, so its renderer only ever sees the parts it's made of,
+// and a theme styles it by their `style=`.
+//
+// A column or row with `grow=2` takes twice the room, `width=200` keeps it 200 points wide, and
+// `inset=16` sets it in. A column with `maxHeight=420` is at most 420 points tall, and with
+// `scrolls=#true` what's past that scrolls, e.g. a sheet's search results, since a sheet grows to
+// fit what it holds rather than its window. A button with `style="link"` reads as a link, `style="tree"` as an entry
+// in a tree, and `selected=#true` as the one chosen. Every drawn part carries its source, so an
+// option-click on it can open the browser at it, as [UI.Screens.browsing](UI.Screens.browsing)
+// says. A part can ask for what only some platforms have, by name, e.g. `opens="window"` or
+// `shortcut="mod+s"`, which [UI.Renderer](UI.Renderer) lists.
+//
+// The syntax is the rules below, which boot checks every layout and fragment against. Drawing it is
+// native. The runtime answers a screen as [UI.Part](UI.Part)s, with its state filled in and its
+// bindings read, and runs its actions, as [UI.Screens](UI.Screens) answers [UI.Opened](UI.Opened)
+// and [UI.Acted](UI.Acted).
+UiDialect Index.Dialect annotation=ui {
+  // The rules for what a screen is, which boot checks each `(ui)` slot against.
+  syntax Index.Code {
+    input {
+      // A layout, e.g. `Todo.Todo.view.layout`, or a fragment, e.g. `Browser.Browser.toolbar`.
+      nodes
+    }
+
+    (parse)source {
+      rule part {
+        one-of {
+          // code run once, that long after its part's drawn, e.g. on-delay "2s". A duration
+          // written as text is checked here, so a commit with "2ss" is refused, not drawn and
+          // failed later. One bound, e.g. on-delay toast.delay, is checked where it's made, e.g.
+          // by UI.Toast message:, and as it's drawn
+          on-delay ... as=delay {
+            do {
+              let text = delay.arguments first
+              let type = Mirror type of: text
+              if: type is "Kdl.Name" then: { return }
+              unless: type is "Index.String" then: {
+                UI.DurationInvalid raise text: "" node: "on-delay" line: delay.line
+              }
+              let wait = UI.Duration milliseconds of: text
+              if: wait isNothing then: {
+                UI.DurationInvalid raise text: text node: "on-delay" line: delay.line
+              }
+            }
+          }
+          // code, run on an event, e.g. on-tap
+          on-*
+
+          column {
+            into {
+              any {
+                use part
+              }
+            }
+          }
+          row {
+            into {
+              any {
+                use part
+              }
+            }
+          }
+          spacer
+          title Index.String {
+            into
+          }
+          text Index.String {
+            // its code run on an event, e.g. on-link for a link in its markdown
+            into {
+              any {
+                on-*
+              }
+            }
+          }
+          image Index.String {
+            into
+          }
+          // the parts of another slot in the ui dialect, drawn here, e.g. include Browser.Browser.toolbar
+          include Index.String {
+            into
+          }
+          // a part made in the index: a slot in the ui dialect named by its path, drawn here as
+          // include draws it, its first value as value, e.g. Wavechi.Order.card order
+          "*.*" ... {
+            into
+          }
+          // another screen drawn here, with its own state and actions, e.g. screen "Todo.Todo.view"
+          screen Index.String {
+            into
+          }
+          // parts over the screen, at a corner or over another part, e.g. layer align="bottom-leading"
+          layer {
+            into {
+              any {
+                use part
+              }
+            }
+          }
+          field Index.String {
+            into {
+              any {
+                use part
+              }
+            }
+          }
+          code Index.String {
+            into {
+              any {
+                use part
+              }
+            }
+          }
+          button Index.String {
+            into {
+              any {
+                use part
+              }
+            }
+          }
+          checkbox Index.String {
+            into {
+              any {
+                use part
+              }
+            }
+          }
+          // a part per row, e.g. list gap=4 empty="No projects yet" { for: project in: projects { … } }
+          list {
+            into {
+              any {
+                use part
+              }
+            }
+          }
+          // its parts once per item of a list, under the name before in:, e.g. for: todo in: todos
+          "for:" skip skip skip {
+            into {
+              any {
+                use part
+              }
+            }
+          }
+          // its parts only when a condition holds, or doesn't, then an else:'s when it didn't, e.g.
+          // if: commenting then: { field … } else: { text … }, or if: confirm exists then: { … }
+          group {
+            one-of {
+              "if:" skip skip ... {
+                into {
+                  any {
+                    use part
+                  }
+                }
+              }
+              "unless:" skip skip ... {
+                into {
+                  any {
+                    use part
+                  }
+                }
+              }
+            }
+            opt {
+              "else:" {
+                into {
+                  any {
+                    use part
+                  }
+                }
+              }
+            }
+          }
+          entry Index.String {
+            into {
+              any {
+                use part
+              }
+            }
+          }
+          toolbar {
+            into {
+              any {
+                use part
+              }
+            }
+          }
+          columns {
+            into {
+              any {
+                use part
+              }
+            }
+          }
+          pane {
+            into {
+              any {
+                use part
+              }
+            }
+          }
+          header {
+            into {
+              any {
+                use part
+              }
+            }
+          }
+          footer {
+            into {
+              any {
+                use part
+              }
+            }
+          }
+          menu {
+            into {
+              any {
+                use part
+              }
+            }
+          }
+          item Index.String {
+            into {
+              any {
+                use part
+              }
+            }
+          }
+          divider
+          keys {
+            into {
+              any {
+                use part
+              }
+            }
+          }
+          key Index.String {
+            into {
+              any {
+                use part
+              }
+            }
+          }
+          sheet {
+            into {
+              any {
+                use part
+              }
+            }
+          }
+          // a small window by the part it's in, e.g. a theme switcher by its toolbar button
+          popover {
+            into {
+              any {
+                use part
+              }
+            }
+          }
+        }
+      }
+
+      opt {
+        on-load
+      }
+      opt {
+        on-redraw
+      }
+      any {
+        use part
+      }
+    }
+  }
+}
+
+// A screen. A slot that links it is a screen, on the ref it's in, which is `self` in its code, e.g.
+// `Todo.Todo.view`, opened at `/ui/Todo.Todo.view`. Its state is its own slots, so it's in the
+// index like any other, e.g. `Todo.Todo.view.state.draft`.
+View Index.Ref {
+  // The theme it's drawn in, by its path, e.g. `theme=Browser.Theme`, or a slot that links it,
+  // `theme Browser.Theme`. With none, it's drawn in [UI.Theme](UI.Theme)'s.
+  theme
+  // Its parts, `(ui)layout { … }`, in [UI.UiDialect](UI.UiDialect), with its `on-load` and
+  // `on-redraw`.
+  layout
+  // The smallest device it's made for: `phone`, `tablet` or `desktop`, e.g. `device=phone` for a
+  // page run on a phone, which its preview opens at. With none, its preview fits what it shows.
+  device Index.String Index.Optional
+
+  // The state every screen has, unless it says otherwise. It's its own names, then the names every
+  // view's state has after them, `inspected`, `effects` and `toast`.
+  //
+  // Its own names are each a slot. A name has a type and a default, e.g. `draft Index.String
+  // default=""`, or links a call whose answer it starts with, e.g. `todos Todo.Todo.open`, so the
+  // screen can be sent with its data loaded, or has neither, for nothing. Each renderer keeps these
+  // values where the screen is drawn, one set per window, and sends them back with each action. The
+  // screen's code reads and sets them by name, e.g. `let todos = self open`, or all as one,
+  // `state`.
+  state {
+    // The part inspected, which is under the pointer while option's held, a
+    // [UI.Hovered](UI.Hovered), or nothing.
+    inspected UI.Hovered Index.Optional
+    // The effects the screen asks its renderer to do once, each a [UI.Effect](UI.Effect), e.g. a
+    // window.
+    effects Index.List
+    // The [UI.Toast](UI.Toast) shown at the bottom of the screen for a moment, by
+    // [toast_layer](UI.View.toast_layer), or nothing, e.g. `let toast = UI.Toast message: "Saved"`.
+    toast UI.Toast Index.Optional
+  }
+
+  // The inspecting of a part, which every screen has as if it were included at its layout's end.
+  // It's written with what every renderer has, `on-hover`, `on-click` and layers, so changing it
+  // changes no renderer.
+  //
+  // While option's held, the part under the pointer is outlined, in the theme's `inspected` style,
+  // and where it's written shows at the bottom left, in its `inspector` style. An option-click
+  // opens what [UI.Screens.browsing](UI.Screens.browsing) answers at the part, by default the
+  // browser, its lines highlighted. A view can draw its own, or none, by a `(ui)inspecting` of its
+  // own.
+  (ui)inspecting {
+    on-hover modifiers="option" {
+      let inspected hovered
+    }
+    on-click modifiers="option" {
+      let source clicked.source
+      if: source exists then: {
+        let effect = UI.Screens browsing
+        let params = Ref new path: source.path line: "{source.line}" through: "{source.end}"
+        effect params=params
+        let effects = List new
+        effects add: effect
+      }
+    }
+    if: inspected exists then: {
+      layer over=inspected.at {
+        column style="inspected"
+      }
+      layer align="bottom-leading" {
+        column style="aside" {
+          text "{inspected.part} · {inspected.source.path}:{inspected.source.line}" style="inspector"
+        }
+      }
+    }
+  }
+
+  // The layer that draws the screen's [toast](UI.View.state.toast), as
+  // [UI.Toast](UI.Toast) explains, which every screen has as if it were included at its layout's
+  // end, after its inspecting. It's at the bottom, over what's there, so nothing under it moves.
+  // Its `on-delay` sets `toast` back to nothing after the toast's delay, and while the pointer's
+  // over it, it waits, so its text can be selected and copied. A view can draw its own toasts, or
+  // none, by a `(ui)toast_layer` of its own.
+  (ui)toast_layer {
+    // a toast's delay, not only something in toast, e.g. text a window held from before toasts
+    // were UI.Toasts
+    if: toast.delay exists then: {
+      layer align="bottom" interactive=#true {
+        column style="toaster" {
+          text toast.text style="toast"
+        }
+        on-delay toast.delay hold=#true {
+          let toast #null
+        }
+      }
+    }
+  }
+}
+
+// A drawn part, as the runtime answers it and a renderer draws it, on any platform.
+Part Index.Ref {
+  // The part's name, e.g. `row`, `button`, or `item` for one of a list's items. After an action,
+  // it's `same` for its group's parts, which its renderer keeps as they were drawn, since they read
+  // nothing it changed.
+  part Index.String
+  // The values the part shows, their bindings read, e.g. `"Add"` or the todo's title.
+  values Index.List
+  // The properties for how the part shows them, their bindings read, e.g. `gap=8` or `style=faint`.
+  properties
+  // The parts it holds.
+  children Index.List {
+    item UI.Part
+  }
+  // The state name it sets as the user changes it, e.g. `draft` for `field draft`, which the
+  // renderer holds.
+  binds Index.String Index.Optional
+  // The part's actions, by event, e.g. `on-tap`, each a [UI.Action](UI.Action).
+  actions Index.Optional
+  // For a screen's own parts, at its layout's top, the place of the node that drew it, e.g. `3`,
+  // which a `same` part names.
+  group Index.Number Index.Optional
+  // The place of the part in the drawn tree, e.g. `1.2.3`. It's the part's position among its
+  // parent's children, from 1, and a list's items count among them. Each renderer works it out the
+  // same way, and it isn't sent. `on-hover` and `on-click` give it, and a layer's `over` takes it.
+  at Index.String Index.Optional
+  // The place the part is written, as its screen's path, its line and the line it ends on, e.g.
+  // `path=Todo.Todo.view line=42 end=50`. A screen's code can then open the browser at it with the
+  // part highlighted, e.g. [UI.View](UI.View)'s `inspecting`.
+  source Index.Optional
+}
+
+// An action a part can take, which a renderer sends back as [UI.Acted](UI.Acted) when the user
+// takes it.
+Action Index.Ref {
+  // The action's handler, by its place in the screen, e.g. `1.1.1.0`.
+  id Index.String
+  // The names the action closes over, e.g. `todo` in a list, which come back with it.
+  bindings
+  // For a screen's `on-hover` or `on-click`, the keys it's for, e.g. `option`, as `modifiers=` on
+  // its node says. `on-click` takes only clicks with them held. `on-hover` reports only while
+  // they're held, then once more, with nothing hovered, when they're let go.
+  modifiers Index.String Index.Optional
+  // For `on-delay`, the milliseconds its renderer waits after the part's drawn before it sends
+  // it, e.g. `2000` for `"2s"`, read here so a renderer only waits.
+  delay Index.Number Index.Optional
+  // For `on-delay`, `#true` when it waits while the pointer's over its part, and starts its wait
+  // again when it leaves, as `hold=#true` on its node says.
+  hold Index.Boolean Index.Optional
+}
+
+// The part under the pointer, or clicked. A renderer gives it to a screen's `on-hover` as
+// `hovered`, and to `on-click` as `clicked`. It holds the part's place in the drawn tree, its kind
+// and style, and where it's written.
+Hovered Index.Ref {
+  // The part's place in the drawn tree, e.g. `1.2.3`, which a layer's `over` takes.
+  at Index.String
+  // The part's kind, e.g. `button`.
+  part Index.String
+  // The part's `style=`, e.g. `card`.
+  style Index.String Index.Optional
+  // The place the part is written, its path, line and end, e.g. `path=Todo.Todo.view line=49
+  // end=56`, if it has a source.
+  source Index.Optional
+}
+
+// A drawn screen, which is what [UI.Opened](UI.Opened) and [UI.Acted](UI.Acted) answer.
+Screen Index.Ref {
+  // The screen's path, e.g. `Todo.Todo.view`.
+  screen Index.String
+  // The screen's state, e.g. `draft` and `todos`, which the renderer holds, sets as the user types,
+  // and sends back with each action.
+  state
+  // The screen's parts.
+  view Index.List {
+    item UI.Part
+  }
+  // The theme of the screen, how it looks, as [UI.Screens.theme](UI.Screens.theme) answers it:
+  // [UI.Theme](UI.Theme)'s own, overridden by the theme the screen names, if any.
+  theme
+  // The screen's own actions, for what happens anywhere on it, by event, each a
+  // [UI.Action](UI.Action).
+  //
+  // `on-hover` runs as the part under the pointer changes, with it as `hovered`, a
+  // [UI.Hovered](UI.Hovered), or nothing, and the keys held as `modifiers`. `on-click` runs on a
+  // click with its modifiers held, with the part clicked as `clicked`, which the click's part
+  // doesn't get. They're written at its layout's top, or in a fragment included there, e.g.
+  // `on-click modifiers="option" { … }`.
+  actions Index.Optional
+}
+
+// A theme is how screens look, as data a renderer reads. A screen names one, e.g. `view UI.View
+// theme=Browser.Theme`, a ref that links this one and overrides what it changes. A screen that
+// names none looks as this one does, in its platform's own look.
+//
+// A theme changes colors, fonts, sizes, surfaces and code's colors. Its palette names colors, and
+// its styles use them by name. A name with no color here is the platform's own, e.g. `muted` is the
+// platform's secondary text. A platform's chrome, e.g. its window, toolbar, menus, scroll bars and
+// focus, stays its own. A renderer leaves out what it can't do. The viewer's
+// [UI.Preferences](UI.Preferences) go over it by name, e.g. `appearance=dark`.
+//
+// Its `appearance` is `light` or `dark`, or `system` to follow the platform's, e.g. `light` for
+// [Browser.Theme](Browser.Theme). A renderer sets its window's appearance by it, and its palette's
+// `light=` or `dark=` colors follow. Its `textSize` is its text's size as a percent, e.g. `110` a
+// size up, code's too, which a renderer scales its text by.
+Theme Index.Ref appearance="system" textSize=100 {
+  // The text's font, e.g. `Lexend`, or the platform's own.
+  font Index.String Index.Optional
+  // Code's font, e.g. `JetBrains Mono`, or the platform's own.
+  monospace Index.String Index.Optional
+  // The text's size in points, e.g. `14`, or the platform's own.
+  size Index.Number Index.Optional
+  // The radius of a surface's corners, e.g. `8`.
+  radius Index.Number Index.Optional
+
+  // The colors by name, each with `light=` and `dark=`, e.g. `accent light="#2f7fc1"
+  // dark="#4c8dff"`. Styles and icons use these names: `text`, `muted`, `accent`, `selected`,
+  // `background`, `surface`, `well`, `line`, `bar` and `barText`, `pointer` and `stop` for the
+  // arrow at a code's line pointed at and the dot in it, and the kinds' `ref`, `slot`, `value`,
+  // `event`, `code` and `view`. Each is the platform's own unless given here.
+  palette
+
+  // The styles `style=` names, each a [UI.Style](UI.Style), e.g. `text todo.title style="faint"`.
+  styles {
+    // The style of dimmed text, e.g. a summary or status.
+    faint UI.Style color=muted
+    // The style of text that reads as a link.
+    link UI.Style color=accent
+    // The style of an entry in a tree, e.g. the browser's packages.
+    tree UI.Style padding=3 radius=5 {
+      // The style of the entry chosen.
+      selected UI.Style background=selected
+    }
+    // The style of a row of a list.
+    entry UI.Style padding=4 radius=5 {
+      // The style of the row chosen.
+      selected UI.Style background=selected
+    }
+    // The style of an entry that holds others, e.g. a package in a tree.
+    group UI.Style weight=semibold padding=4 radius=5 {
+      // The style of the entry chosen.
+      selected UI.Style background=selected
+    }
+    // The style of an entry inherited, e.g. a slot from a link.
+    inherited UI.Style italic=#true color=muted weight=light
+    // The style of an entry's detail, e.g. `Code`.
+    detail UI.Style color=muted
+    // The style of an entry's count, e.g. `4`.
+    count UI.Style color=muted size=11
+    // The style of a pane beside the rest, without a surface, e.g. a comment.
+    aside UI.Style padding=12 gap=12
+    // The style of a pane's header.
+    header UI.Style weight=semibold color=accent
+    // The style of a raised surface, e.g. a pane.
+    card UI.Style background=surface line=line radius=8 padding=8
+    // The style of panes side by side.
+    columns UI.Style gap=8
+    // The style of the screen's room inside its window.
+    screen UI.Style padding=12
+    // The style of a popover, e.g. a theme switcher's, in the screen's text color, not what it's
+    // by's, e.g. a toolbar's.
+    popover UI.Style background=surface color=text line=line padding=12 shadow=#true
+    // The style of the window's toolbar, compact, with a shadow below it.
+    toolbar UI.Style background=bar color=barText size=13 height=36 iconSize=16 shadow=#true {
+      // The style of a tall toolbar, e.g. the browser's, `toolbar large=#true`.
+      large UI.Style size=15 height=52
+    }
+    // The style of code's editor, on its theme's surface.
+    code UI.Style line=line radius=4
+    // The style of a sunken surface, e.g. a ref's links.
+    well UI.Style background=well radius=6 padding=8
+    // The style of the outline over the part inspected, by [UI.View](UI.View)'s `inspecting`.
+    inspected UI.Style line=accent width=2
+    // The style of where the part inspected is written, by [UI.View](UI.View)'s `inspecting`, e.g.
+    // `button · Todo.Todo.view:49`.
+    inspector UI.Style background=surface line=line radius=4 padding=6 size=11 font=monospace
+    // The style of the room around a toast, by [UI.View.toast_layer](UI.View.toast_layer), so it sits off
+    // the screen's foot.
+    toaster UI.Style padding=16
+    // The style of a toast, e.g. `Committed`, raised over what's under it.
+    toast UI.Style background=surface color=text line=line radius=6 padding=8 shadow=#true
+  }
+
+  // The icons by name, e.g. `icon="code"`, each flat and in one color, `color=`, by the palette's
+  // name or as a color.
+  //
+  // Each has an SF Symbol, `symbol=`, for Apple's platforms, and a glyph of Phosphor, `glyph=`,
+  // e.g. `cube`, for a renderer without SF Symbols, e.g. the web's, which has all of Phosphor's, in
+  // `web/fonts/phosphor`, under the MIT license. `weight=fill` takes its filled glyph, as an SF
+  // Symbol's `.fill`.
+  icons {
+    package symbol="shippingbox.fill" glyph="package" weight="fill" color="#c48a45"
+    ref symbol="book.closed.fill" glyph="book" weight="fill" color="#e08f45"
+    slot symbol="cube.fill" glyph="cube" weight="fill" color="#4fb3e3"
+    value symbol="textformat" glyph="text-aa" color="#6cc35a"
+    event symbol="bolt.fill" glyph="lightning" weight="fill" color="#f0904f"
+    code symbol="doc.text.fill" glyph="file-text" weight="fill" color="#e8c33a"
+    source symbol="text.alignleft" glyph="text-align-left" color="#6cc35a"
+    view symbol="macwindow" glyph="app-window" weight="fill" color="#4c8dff"
+    menu symbol="filemenu.and.selection" glyph="list" color="#a98be0"
+    link symbol="link" glyph="link" color="#e08f45"
+    info symbol="info.circle.fill" glyph="info" weight="fill" color="#4fb3e3"
+    edit symbol="pencil" glyph="pencil-simple" color=muted
+    eye symbol="eye" glyph="eye" color=muted
+    hidden symbol="eye.slash" glyph="eye-slash" color=muted
+    trash symbol="trash.fill" glyph="trash" weight="fill" color="#f07a6f"
+    search symbol="magnifyingglass" glyph="magnifying-glass" color=muted
+    back symbol="chevron.left" glyph="caret-left" color=muted
+    forward symbol="chevron.right" glyph="caret-right" color=muted
+    switcher symbol="powerplug.portrait" glyph="plug" color=muted
+    // The icon for fitting what a preview shows. It's the first of a preview's sizes: `fit`, then
+    // `phone`, `tablet` and `desktop`.
+    fit symbol="arrow.down.right.and.arrow.up.left" glyph="arrows-in" color=muted
+    phone symbol="iphone" glyph="device-mobile" color=muted
+    tablet symbol="ipad" glyph="device-tablet" color=muted
+    desktop symbol="desktopcomputer" glyph="desktop" color=muted
+    // The icon for a debugger's step over a line. It's the first of a debugger's: `stepOver`,
+    // `stepOut` for stepping out of its code to where it failed, `failure`, `skip` for skipping a
+    // line, `run` for running on to its end, and `stop`.
+    stepOver symbol="arrow.uturn.forward" glyph="arrow-arc-right" color=muted
+    stepOut symbol="arrow.up.to.line" glyph="arrow-line-up" color=muted
+    failure symbol="exclamationmark.triangle" glyph="warning" color=muted
+    skip symbol="forward.end" glyph="skip-forward" weight="fill" color=muted
+    run symbol="play.fill" glyph="play" weight="fill" color=muted
+    stop symbol="stop.fill" glyph="stop" weight="fill" color=muted
+    // The icon for a theme switcher's appearance. It's the first of a theme switcher's:
+    // `appearance`, then `smaller` and `larger` for the text a size down or up.
+    appearance symbol="circle.lefthalf.filled" glyph="circle-half" weight="fill" color=muted
+    smaller symbol="textformat.size.smaller" glyph="minus" color=muted
+    larger symbol="textformat.size.larger" glyph="plus" color=muted
+  }
+
+
+  // Code's colors by its tokens' kinds, as [Index.String.kdlTokens](Index.String.kdlTokens) answers
+  // them, each with `light=` and `dark=`, and `italic=#true` for italic.
+  code {
+    comment light="#8a8f98" dark="#7f848e" italic=#true
+    string light="#0a3069" dark="#a5d6ff"
+    number light="#098658" dark="#b5cea8"
+    keyword light="#098658" dark="#b5cea8"
+    node light="#0000c0" dark="#569cd6"
+    property light="#795e26" dark="#dcdcaa"
+    path light="#267f99" dark="#4ec9b0"
+    annotation light="#af00db" dark="#c586c0"
+    bound light="#001080" dark="#9cdcfe"
+    brace light="#6a6a6a" dark="#9a9a9a"
+    operator light="#6a6a6a" dark="#9a9a9a"
+  }
+}
+
+// A style is how a part shows, by a theme's `style=`. Each color is a palette name, e.g.
+// `color=muted`, or a color, e.g. `#2f7fc1`.
+//
+// Its other styles are a part's flags': each goes over it when the part has that property as
+// `#true`, e.g. a toolbar's `large` for `toolbar large=#true`, so a theme styles a part's flags
+// without its renderer knowing them.
+Style Index.Ref {
+  // The color of its text, e.g. `muted`.
+  color Index.String Index.Optional
+  // Its fill, e.g. `surface`.
+  background Index.String Index.Optional
+  // The color of its edge, e.g. `line`.
+  line Index.String Index.Optional
+  // The width of its edge in points, e.g. `2`. It's `1` if it has a `line`.
+  width Index.Number Index.Optional
+  // The weight of its text: `light`, `regular`, `medium`, `semibold` or `bold`.
+  weight Index.String Index.Optional
+  italic Index.Boolean Index.Optional
+  // The size of its text in points.
+  size Index.Number Index.Optional
+  // The font of its text, e.g. `monospace` for the theme's.
+  font Index.String Index.Optional
+  // The radius of its corners.
+  radius Index.Number Index.Optional
+  // The room inside its edge.
+  padding Index.Number Index.Optional
+  // `#true` when it has a soft shadow under it, e.g. a card on its window's ground.
+  shadow Index.Boolean Index.Optional
+  // The points between what it holds, e.g. a columns' panes. `0` sets them flush, with a line
+  // between.
+  gap Index.Number Index.Optional
+  // For columns, the points of a pane that a stacked one leaves showing, e.g. `40`.
+  peek Index.Number Index.Optional
+  // For columns, the points of a covered pane that show while the pointer's over it, a peek at
+  // where you came from, e.g. `120`. It moves there as `duration` and `easing` say.
+  hoverPeek Index.Number Index.Optional
+  // The time its parts take to move, in milliseconds, e.g. a columns' stacked panes sliding, `250`.
+  // They move at once without one.
+  duration Index.Number Index.Optional
+  // The easing of how its parts move: `ease`, `ease-in`, `ease-out`, `ease-in-out`, `linear` or
+  // `spring`. It's `ease-in-out` by default.
+  easing Index.String Index.Optional
+  // The motion of how its parts change: `slide`, moving into place, e.g. a columns' panes narrowing
+  // and widening, or `fade`, everything in place at once. Either way a part that's new fades in.
+  // It's `slide` by default.
+  motion Index.String Index.Optional
+  // The points its background reaches past its sides, into the padding of what holds it, with its
+  // content kept where it was, e.g. `8` for an entry in a pane padded 8, so its selection spans the
+  // whole column.
+  bleed Index.Number Index.Optional
+  // The size of its icons in points, and those of the parts in it, e.g. a toolbar's buttons' `16`.
+  // It's a size over its text's by default.
+  iconSize Index.Number Index.Optional
+  // Its least height in points, e.g. a toolbar's `36`. A renderer whose bars are the platform's
+  // takes the nearest it has, e.g. macOS's compact toolbar under 44 and its tall one from there.
+  height Index.Number Index.Optional
+  // The style it shows when it's the one chosen, `selected=#true`, as a [UI.Style](UI.Style) over
+  // this one.
+  selected Index.Optional
+  // The style it shows while the pointer's on it, as a [UI.Style](UI.Style) over this one. Its
+  // renderer draws it as the pointer moves, e.g. an entry's background.
+  hovered Index.Optional
+  // The style it shows drawn by [UI.Renderer.macos](UI.Renderer.macos), as a [UI.Style](UI.Style)
+  // over this one, e.g. `radius=0` to follow the platform's flush panes, as Xcode's.
+  macos Index.Optional
+  // The style it shows drawn by [UI.Renderer.web](UI.Renderer.web), as a [UI.Style](UI.Style) over
+  // this one.
+  web Index.Optional
+}
+
+// An effect is something a screen asks its renderer to do once, beyond drawing it. An action puts
+// it in its state's `effects`, a list, e.g. `let effects = self copying text: path`. The renderer
+// does it once it's drawn the screen, then leaves it out of the state it holds.
+Effect Index.Ref {
+  // The kind of effect:
+  //
+  // - `copy` puts the text on the clipboard.
+  // - `window` opens a screen in a window of its own.
+  // - `open` opens a screen in the screen's place, e.g. the browser at a failure's line. A renderer
+  // with windows and no page, e.g. the Mac app's, opens it in a window.
+  // - `resize` resizes the screen's own window, so its content is width by height, e.g. a preview's
+  // set to a phone's size, or with neither, fits what it shows, its ideal size. On the web, only a
+  // popup can be, and only to a size.
+  // - `close` closes the screen's own window, e.g. the launcher's home once a project's opened.
+  kind Index.String
+  // The text to copy, e.g. the path.
+  text Index.String Index.Optional
+  // A window's program, by name, e.g. `todo`, if not the screen's own, e.g. a project's browser
+  // opened from the launcher's home.
+  program Index.String Index.Optional
+  // A window's screen, e.g. `Browser.Browser.view`.
+  screen Index.String Index.Optional
+  // A window's screen's params, e.g. `path=Todo.Todo`.
+  params Index.Optional
+  // A window's width in points, e.g. `360` for a picker, or its content's for `resize`. It opens at
+  // that width until its user resizes it, then stays where they left it, until a different size is
+  // asked for. Otherwise it's a browser's.
+  width Index.Number Index.Optional
+  // A window's height in points, e.g. `480`.
+  height Index.Number Index.Optional
+  // `#true` when a window opens once its screen's drawn, fitting what it shows, its ideal size,
+  // e.g. a preview of a fragment, in place of a width and height.
+  fit Index.Boolean Index.Optional
+}
+
+// The error of no slot in the ui dialect at the path an `include` node names, e.g. `include
+// Browser.Nope`.
+FragmentNotFound Index.Ref
+
+// A length of time written as text, a number and its unit, e.g. `"2s"` or `"2500ms"`, as
+// `on-delay "2s"` waits. It's text, since KDL doesn't read `2500ms` as one value, and reading it
+// here, not in each renderer, means a renderer is only ever sent milliseconds. An animation's
+// time could be read the same way.
+Duration Index.Ref {
+  // The milliseconds a duration is, e.g. `2500` for `"2.5s"` or `"2500ms"`, or nothing for text
+  // that isn't one, e.g. `"2ss"` or `"2"`.
+  milliseconds Index.Code {
+    input {
+      // The duration, e.g. `"2s"`.
+      of Index.String
+    }
+    output Index.Number Index.Optional
+
+    (code)source {
+      // ms first, since it ends with s too. Split by its unit, a duration is its number then
+      // nothing, so "2ss" is three pieces and "2msms" four
+      let text input.of
+      // e.g. nothing, a bound duration that isn't there
+      let type = Mirror type of: text
+      unless: type is "Index.String" then: { return }
+      let unit 1000
+      let suffix "s"
+      if: text endsWith: "ms" then: {
+        let unit 1
+        let suffix "ms"
+      }
+      let pieces = text split: suffix
+      unless: pieces.length is 2 then: { return }
+      let after = pieces at: 2
+      unless: after isEmpty then: { return }
+      let number = pieces first
+      let amount = number toNumber
+      if: amount isNothing then: { return }
+      if: amount < 0 then: { return }
+      amount * unit
+    }
+  }
+}
+
+// A message shown at the bottom of a screen for a moment, e.g. `Saved` after a save. Every screen
+// can show one: every [UI.View](UI.View) has a [toast](UI.View.state.toast) and draws it with its
+// [toast_layer](UI.View.toast_layer).
+//
+// ## Showing a toast
+//
+// In a handler, e.g. a button's `on-tap`, set the screen's `toast` to one:
+//
+// ```
+// let toast = UI.Toast message: "Saved"
+// ```
+//
+// ## Showing it for longer
+//
+// It shows for two seconds, or for its `delay:`, as [UI.Duration](UI.Duration) reads it:
+//
+// ```
+// let toast = UI.Toast message: "Saved" delay: "5s"
+// ```
+//
+// ## Hiding it early
+//
+// Set `toast` back to nothing, e.g. when what it said is no longer true:
+//
+// ```
+// let toast #null
+// ```
+//
+// ## How it works
+//
+// `toast` is a name in every screen's state, so setting it is like setting any other, e.g. `let
+// draft ""`. After the handler, the screen's drawn again, and its
+// [toast_layer](UI.View.toast_layer), at the end of every layout, draws the toast in a `layer` at
+// the bottom while `toast` holds one. The layer's `on-delay` waits the toast's delay, then sets
+// `toast` back to nothing, and the toast's gone. A renderer only draws the layer and keeps the
+// time. What a toast is, and when it goes, is here, so a screen can draw its own with a
+// `(ui)toast_layer` of its own.
+Toast Index.Ref {
+  // The message, e.g. `Saved`.
+  text Index.String
+  // How long it shows, as [UI.Duration](UI.Duration) reads it, e.g. `"2s"`.
+  delay Index.String
+
+  // A toast of a message, e.g. `UI.Toast message: "Saved"`, shown for two seconds, or for its
+  // `delay:`, e.g. `UI.Toast message: "Saved" delay: "5s"`. A duration that isn't one, e.g.
+  // `"2ss"`, fails here, as [UI.DurationInvalid](UI.DurationInvalid), where it's written.
+  message Index.Code {
+    input {
+      // The message, e.g. `Saved`.
+      text Index.String
+      // How long it shows, e.g. `"5s"`. It's `"2s"` unless given.
+      delay Index.String Index.Optional
+    }
+    output UI.Toast
+
+    (code)source {
+      let delay = input.delay ifAbsent: "2s"
+      let wait = UI.Duration milliseconds of: delay
+      if: wait isNothing then: {
+        UI.DurationInvalid raise text: delay node: "UI.Toast message:"
+      }
+      UI.Toast new text: input.text delay: delay
+    }
+  }
+}
+
+// The error of a duration that isn't one, e.g. `on-delay "2ss"`, which
+// [UI.Duration](UI.Duration) can't read, e.g. `raise text: "2ss" node: "on-delay" line: 12`.
+DurationInvalid Index.Ref
+
+// The error of no theme at the path a screen names, e.g. `raise theme: "Browser.Nope"`.
+ThemeNotFound Index.Ref
+
+// The viewer's own choices, by name, kept by the host across windows and launches, e.g.
+// `appearance=dark` from a theme switcher. [UI.Screens.theme](UI.Screens.theme) lays them over a
+// screen's theme by name, so a theme's values are the defaults. The host keeps them as it likes,
+// e.g. the Mac app and the CLI in `~/.backstep/preferences.json`, and leaves them to the index to
+// read.
+Preferences Index.Ref {
+  // Every preference, by name, e.g. `appearance=dark textSize=110`, or none. The host provides it.
+  read Index.Code {
+    output Index.Ref
+  }
+
+  // Keeps a preference, e.g. `name: "appearance" value: "dark"`, or forgets it, with no value, so
+  // the theme's comes back. The host provides it.
+  write Index.Code {
+    input {
+      // The preference's name, e.g. `textSize`.
+      name Index.String
+      // The preference's value, e.g. `110`.
+      value Index.Optional
+    }
+  }
+}
+
+// The event of a renderer opening a screen, e.g. at a URL, in a new window, or from a right-click,
+// or drawing it again, e.g. after a [UI.Redraw](UI.Redraw). It's answered with a
+// [UI.Screen](UI.Screen).
+Opened Events.Event {
+  // The screen to open, e.g. `Todo.Todo.view`.
+  screen Index.String
+  // The state to open it with, by name, e.g. `module=example/todo.kdl`, in place of the defaults.
+  params Index.Optional
+  // The whole state the renderer holds, to draw it again with, e.g. after a commit, in place of
+  // starting it.
+  state Index.Optional
+}
+
+// The event sent to every renderer, e.g. after a commit. Each draws its screen again by
+// [UI.Opened](UI.Opened), with the state it holds.
+Redraw Events.Event {
+  // The package that changed, e.g. `example/todo.kdl`.
+  module Index.String Index.Optional
+}
+
+// The event sent to every renderer when a failed screen's run has been run again to its end and
+// answered, e.g. by the browser's debugger, with values set by hand or the code fixed. A renderer
+// drawing [UI.Failure.view](UI.Failure.view) for that failure file draws the screen answered in its
+// place, as if it had never failed, its effects and all, e.g. a preview's board. Others leave it.
+Resolved Events.Event {
+  // The failure file the screen drew `UI.Failure.view` for, e.g.
+  // `example/.backstep/failures/2026-11-19T20-41-05-448.kdl`.
+  failure Index.String
+  // The screen the run answered, as [UI.Opened](UI.Opened) and [UI.Acted](UI.Acted) answer one.
+  screen UI.Screen
+}
+
+// The renderers the host has connected, e.g. `bs serve`'s pages.
+Renderers Index.Ref {
+  // Opens a screen of this program where the user chose to, if that's not where they're looking,
+  // e.g. in the Mac app for a link on a web page, and answers whether it did. The host provides it.
+  //
+  // A host running many programs asks the ones that run others, by [Host.Opening](Host.Opening).
+  // One with nowhere else to open it answers `#false`, and a renderer's copy of the program has
+  // none, so an action that asks is sent to the program.
+  open Index.Code {
+    input {
+      // The screen to open, e.g. `Browser.Browser.view`.
+      screen Index.String
+      // The screen's params, e.g. `path: Todo.Todo line: 42`.
+      params Index.Optional
+    }
+    output Index.Boolean
+  }
+
+  // Sends an event to every renderer, e.g. a [UI.Redraw](UI.Redraw). It names the event's type,
+  // e.g. `type: "UI.Redraw"`, since a renderer gets it as data. The host provides it.
+  push Index.Code {
+    input {
+      // The event's type, e.g. `UI.Redraw`.
+      type Index.String
+      event Events.Event
+    }
+  }
+}
+
+// The event of a user taking an action, e.g. tapping a button. It's answered with the
+// [UI.Screen](UI.Screen) drawn again. Like any event, one that fails writes a failure file, which
+// replays.
+Acted Events.Event {
+  // The screen the action was taken on, e.g. `Todo.Todo.view`.
+  screen Index.String
+  // The [UI.Action](UI.Action)'s id, e.g. `1.1.1.0`.
+  action Index.String
+  // The screen's state as the renderer held it, e.g. `draft` as typed.
+  state
+  // The [UI.Action](UI.Action)'s bindings, e.g. the todo it's for.
+  bindings
+  // The keys held as it was taken, e.g. `command` for a command-click. Its handler reads them as
+  // `modifiers`, e.g. to open a link in a window of its own.
+  modifiers Index.String Index.Optional
+}
+
+// A screen that failed, which the renderer opens in its place, with what failed as its params. It
+// shows the error and where it happened, each frame a link to the browser at its line, and Debug,
+// which opens the browser debugging it, at its first line. If it fails too, the renderer shows the
+// error as text.
+Failure Index.Ref {
+  view UI.View {
+    state {
+      error Index.String default=""
+      cause Index.Optional
+      // The place it happened, innermost first, each its code, its place in its file and its line
+      // in its slot.
+      stacktrace Index.Optional
+      // Its failure file, if it wrote one.
+      failure Index.String default=""
+      // The cause as text, worked out on load from the rest.
+      causeText Index.String default=""
+      frames Index.Optional
+      debug Index.Optional
+    }
+
+    (ui)layout {
+      on-load {
+        if: cause exists then: { let causeText = cause toJson }
+        let frames = self frames stacktrace: stacktrace
+        let debug = self debugging failure: failure
+      }
+
+      column gap=10 style="screen" {
+        title error
+        text causeText style="faint"
+        list {
+          for: frame in: frames {
+            button frame.label style="link" {
+              on-tap {
+                let effects = self opening screen: "Browser.Browser.view" params: frame.params
+              }
+            }
+          }
+        }
+        if: debug exists then: {
+          button "Debug" {
+            on-tap {
+              let effects = self opening screen: "Browser.Browser.view" params: debug
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // Each frame with a line in its slot, as a link: its label, e.g. `Wavechi.Order.cards, line 18`,
+  // and the browser's params, its `path` and its line in its package, as `line` and `through`, so
+  // it's highlighted.
+  frames Index.Code {
+    input {
+      stacktrace Index.Optional
+    }
+    output Index.List
+
+    (code)source {
+      let shown = select: frame in: input.stacktrace { frame.line exists }
+      collect: frame in: shown {
+        let place = frame.at split: ":"
+        let line = place at: place.length
+        let params = Ref new path: frame.code line: line through: line
+        Ref new {
+          label "{frame.code}, line {frame.line}"
+          params
+        }
+      }
+    }
+  }
+
+  // The browser's params to debug it, or nothing without a failure file.
+  debugging Index.Code {
+    input {
+      failure Index.String
+    }
+    output Index.Ref Index.Optional
+
+    (code)source {
+      if: input.failure isEmpty then: { return #null }
+      Ref new debug: input.failure
+    }
+  }
+
+  // A screen opened where the user chose: by the host, e.g. in the Mac app, or else in this
+  // screen's place, as an `open` effect.
+  opening Index.Code {
+    input {
+      screen Index.String
+      params Index.Optional
+    }
+    output Index.List
+
+    (code)source {
+      let opened = UI.Renderers open screen: input.screen params: input.params
+      if: opened then: { return List new }
+      List of: {
+        UI.Effect new kind: "open" screen: input.screen params: input.params
+      }
+    }
+  }
+}
+
+// The error of no screen at a path, e.g. `raise screen: "Todo.Todo.nope"`.
+ScreenNotFound Index.Ref
+
+// The error of a condition in a layout that isn't a boolean, e.g. `if: todos then: { … }`, where
+// `if: todos.isEmpty` was meant, e.g. `raise line: 12 condition: "todos"`.
+NotBoolean Index.Ref
+
+// The error of no handler at an action's place in a screen, e.g. `raise screen: "Todo.Todo.view"
+// action: "9.9"`.
+ActionNotFound Index.Ref
+
+// The code that answers the events renderers send, drawing screens. It holds what each part of the
+// ui dialect means, from its state to its actions.
+Screens Index.Ref {
+  // A screen over HTTP, as the web renderer asks for it, e.g. `GET /ui/Todo.Todo.view.json`.
+  evt_http_screen Events.HTTP UI.Screens.served path="/ui/*"
+  // The event slot for a screen opened.
+  evt_opened UI.Opened UI.Screens.open
+  // The event slot for an action taken.
+  evt_acted UI.Acted UI.Screens.act
+  // The event slot for a package committed.
+  evt_committed Index.Committed UI.Screens.committed
+
+  // A screen over HTTP, by the web renderer's protocol. `GET /ui/<screen>.json` opens it, its query
+  // its params. A `POST` sends its body: with an action, as [UI.Acted](UI.Acted), and without, as
+  // [UI.Opened](UI.Opened), e.g. with the state the renderer holds to draw it again. It answers the
+  // screen drawn.
+  served Index.Code {
+    input Events.HTTP
+
+    (code)source {
+      let {
+        named input.path after: "/ui/"
+        parts named split: ".json"
+        screen parts.first
+        body input.body ifAbsent: { Ref new }
+        now Time now
+      }
+      let event = UI.Opened new screen: screen params: input.query at: now
+      if: input.method is "POST" then: {
+        let event = UI.Opened new from: body screen: screen at: now
+      }
+      if: body.action exists then: {
+        let event = UI.Acted new from: body screen: screen at: now
+      }
+      let answers = event dispatch
+      answers.first
+    }
+  }
+
+  // Runs after a commit, so every renderer draws its screen again, keeping its state. An edit then
+  // shows where it's drawn.
+  committed Index.Code {
+    input Index.Committed
+
+    (code)source {
+      let redraw = UI.Redraw new module: input.module at: input.at
+      let type = Mirror type of: redraw
+      UI.Renderers push type: type event: redraw
+    }
+  }
+
+  // Draws a screen. It fills its state from its params, its defaults and the calls it links, runs
+  // its `on-load`, and draws its layout's parts.
+  open Index.Code {
+    input UI.Opened
+    output UI.Screen
+
+    (code)source {
+      // the screen, the ref it's on, and its layout
+      let {
+        screen self find screen: input.screen
+        owner Mirror owner of: screen
+        node self layout screen: screen
+      }
+
+      // drawn again with the state the renderer holds, e.g. after a commit, or started
+      let state input.state
+      if: state exists then: {
+        for: child in: node.children {
+          if: child.name is "on-redraw" then: {
+            let declared = self stateNames screen: screen
+            child run self: owner names: state state: declared
+          }
+        }
+      }
+      else: {
+        let state = self start screen: screen node: node owner: owner params: input.params
+      }
+      self draw
+        screen: input.screen
+        view: screen
+        node: node
+        owner: owner
+        state: state
+    }
+  }
+
+  // A screen's state's names, e.g. `draft` and `todos`, as `stateSlots` has them.
+  stateNames Index.Code {
+    input {
+      // The screen, a [UI.View](UI.View), e.g. `Todo.Todo.view`, or another slot with a state, e.g.
+      // a `Desktop.MenuView`.
+      screen
+    }
+    output Index.List
+
+    (code)source {
+      let slots = self stateSlots screen: input.screen
+      Mirror slots of: slots
+    }
+  }
+
+  // A screen's state's slots, by name. They're its own state's, then those of the state of each ref
+  // it links, for names it hasn't, e.g. [UI.View](UI.View)'s `inspected`, so every view has them.
+  stateSlots Index.Code {
+    input {
+      // The screen, a [UI.View](UI.View), e.g. `Todo.Todo.view`, or another slot with a state, e.g.
+      // a `Desktop.MenuView`.
+      screen
+    }
+
+    (code)source {
+      // its own state, then each linked ref's that has one
+      let states = List new
+      let own = Mirror slots of: input.screen
+      if: own has: "state" then: { states add: input.screen.state }
+      let links = Mirror links of: input.screen
+      for: link in: links {
+        let linked = Program resolve path: link
+        if: linked isNothing then: { next }
+        let held = Mirror slots of: linked
+        if: held has: "state" then: { states add: linked.state }
+      }
+
+      // each name from the first state that has it
+      let slots = Ref new
+      for: state in: states {
+        let names = Mirror slots of: state
+        for: name in: names {
+          let had = Mirror slots of: slots
+          unless: had has: name then: {
+            Mirror put in: slots name: name value: state get: name
+          }
+        }
+      }
+      slots
+    }
+  }
+
+  // `#true` when a list holds an item. It's no longer used here, now that a list answers `has:`
+  // itself.
+  has Index.Code {
+    input {
+      list Index.List
+      item
+    }
+    output Index.Boolean
+
+    (code)source {
+      input.list has: input.item
+    }
+  }
+
+  // Runs an action's handler on the screen's ref, with its state and the names it closes over, then
+  // draws the screen again with the state the handler left.
+  act Index.Code {
+    input UI.Acted
+    output UI.Screen
+
+    (code)source {
+      // the screen, the ref it's on, and its layout
+      let {
+        screen self find screen: input.screen
+        owner Mirror owner of: screen
+        node self layout screen: screen
+      }
+
+      // its handler, by its place in the layout, e.g. 2.2.2.1
+      let handler node
+      let places = input.action split: "."
+      for: place in: places {
+        if: handler isNothing then: {
+          UI.ActionNotFound raise screen: input.screen action: input.action
+        }
+        // into the fragment an include node or a part made in the index draws, e.g. include
+        // Browser.Browser.toolbar or Wavechi.Order.card
+        let inner = self fragmentOf node: handler
+        unless: inner.isEmpty then: {
+          let handler = self fragment path: inner
+        }
+        let handler = handler.children at: place toNumber
+      }
+      let found = handler exists and: { handler.name startsWith: "on-" }
+      unless: found then: {
+        UI.ActionNotFound raise screen: input.screen action: input.action
+      }
+
+      // its names: the screen's state, the keys held, and the names it closes over, e.g. todo
+      let names = Mirror copy of: input.state
+      let modifiers = input.modifiers ifAbsent: ""
+      names modifiers=modifiers
+      let bindings input.bindings
+      if: bindings exists then: {
+        let keys = Mirror slots of: bindings
+        for: key in: keys {
+          Mirror put in: names name: key value: bindings get: key
+        }
+      }
+      // its state's names, which the handler reads as one, state, and sets as one, let state = …;
+      // each name's value as text before it runs, to find those it changes, even in place
+      let declared = self stateNames screen: screen
+      let before = Mirror fingerprints of: input.state
+      handler run self: owner names: names code: input.screen state: declared
+
+      // the state it left, each name the screen declares, e.g. draft emptied and todos called again
+      let state = Ref new
+      for: key in: declared {
+        Mirror put in: state name: key value: names get: key
+      }
+
+      // the names it changed, e.g. inspected for a hover, so only what reads one is drawn again
+      let after = Mirror fingerprints of: state
+      let changed = Ref new
+      for: key in: declared {
+        let was = before get: key
+        let now = after get: key
+        unless: now is was then: {
+          Mirror put in: changed name: key value: #true
+        }
+      }
+      self draw
+        screen: input.screen
+        view: screen
+        node: node
+        owner: owner
+        state: state
+        changed: changed
+    }
+  }
+
+  // A screen by its path: a slot linking [UI.View](UI.View), or
+  // [UI.ScreenNotFound](UI.ScreenNotFound).
+  find Index.Code {
+    input {
+      // The screen's path, e.g. `Todo.Todo.view`.
+      screen Index.String
+    }
+
+    (code)source {
+      let screen = Program resolve path: input.screen
+      let found = screen exists and: { Mirror leadsTo of: screen path: "UI.View" }
+      unless: found then: {
+        UI.ScreenNotFound raise screen: input.screen
+      }
+      screen
+    }
+  }
+
+  // A screen's layout, its `(ui)layout`'s node, or [UI.ScreenNotFound](UI.ScreenNotFound) for a
+  // screen without one.
+  layout Index.Code {
+    input {
+      // The screen, a [UI.View](UI.View), e.g. `Todo.Todo.view`.
+      screen
+    }
+    output Kdl.Node
+
+    (code)source {
+      let node = Mirror node of: input.screen.layout
+      if: node isNothing then: {
+        UI.ScreenNotFound raise screen: Mirror path of: input.screen
+      }
+
+      // its inspecting, then its toast_layer, its own or UI.View's, each as if included at its
+      // end, so the places of the rest, which a renderer's at follows, stay where they are
+      let fragments = List new
+      fragments add: input.screen.inspecting; add: input.screen.toast_layer
+      for: fragment in: fragments {
+        if: fragment isNothing then: { next }
+        let path = Mirror path of: fragment
+        if: path exists then: {
+          let arguments = List new
+          arguments add: path
+          let included = Kdl.Node new {
+            name "include"
+            arguments
+            properties Ref new
+            children List new
+          }
+          node.children add: included
+        }
+      }
+      node
+    }
+  }
+
+  // Starts a screen's state. Each name comes from `params`, else its default, else the answer of
+  // the call it links, e.g. `todos Todo.Todo.open`. Then it runs its `on-load`.
+  start Index.Code {
+    input {
+      // The screen, a [UI.View](UI.View), e.g. `Todo.Todo.view`, or another slot with a state, e.g.
+      // a `Desktop.MenuView`.
+      screen
+      // The screen's layout.
+      node Kdl.Node
+      // The ref the screen is on, e.g. `Todo.Todo`.
+      owner
+      // The names to start with, e.g. `draft=hello`.
+      params Index.Optional
+    }
+
+    (code)source {
+      let state = Ref new
+      let params = input.params ifAbsent: { Ref new }
+
+      // e.g. draft Index.String default="", or todos Todo.Todo.open
+      let slots = self stateSlots screen: input.screen
+      let declared = Mirror slots of: slots
+      for: key in: declared {
+        // given, e.g. draft=hello, or else its default
+        let slot = slots get: key
+        let given = params get: key
+
+        // a param given as text, e.g. from a URL's query, read as its type, e.g. step=7 as 7
+        let givenType = Mirror type of: given
+        if: givenType is "Index.String" then: {
+          if: Mirror leadsTo of: slot path: "Index.Number" then: { let given = given toNumber }
+          if: Mirror leadsTo of: slot path: "Index.Boolean" then: { let given = given is "true" }
+        }
+        let value = given ifAbsent: slot.default
+        if: value exists then: {
+          Mirror put in: state name: key value: value
+          next
+        }
+        // or else the answer of the code it links
+        let links = Mirror links of: slot
+        let link = links first
+        if: link isNothing then: { next }
+        let code = Program resolve path: link
+        unless: Mirror leadsTo of: code path: "Index.Code" then: { next }
+        let answer = code call on: Mirror owner of: code
+        Mirror put in: state name: key value: answer
+      }
+
+      // e.g. on-load { … }, once its state is filled
+      for: child in: input.node.children {
+        if: child.name is "on-load" then: {
+          child run self: input.owner names: state state: declared
+        }
+      }
+      state
+    }
+  }
+
+  // Draws a screen with its state. Answers a [UI.Screen](UI.Screen).
+  draw Index.Code {
+    input {
+      // The screen's path, e.g. `Todo.Todo.view`.
+      screen Index.String
+      // The [UI.View](UI.View) it is.
+      view
+      // The screen's layout.
+      node Kdl.Node
+      // The ref the screen is on.
+      owner
+      // The screen's state.
+      state
+      // After an action, the names it changed, e.g. `inspected`, so only the parts that mention
+      // one are drawn again. The rest are sent as [UI.Part](UI.Part)'s `same`. The theme, which an
+      // action doesn't change, isn't sent again.
+      changed Index.Optional
+    }
+    output UI.Screen
+
+    (code)source {
+      let view = self parts
+        nodes: input.node.children
+        names: input.state
+        closed: Ref new
+        place: ""
+        owner: input.owner
+        screen: input.screen
+        changed: input.changed
+      let drawn = UI.Screen new {
+        screen input.screen
+        state input.state
+        view
+        actions self screenActions node: input.node
+      }
+      if: input.changed isNothing then: {
+        let theme = self theme screen: input.view
+        drawn theme=theme
+      }
+      drawn
+    }
+  }
+
+  // A screen's own actions, by event, e.g. `on-hover` and `on-click`. They're its layout's
+  // top-level `on-…` nodes, and those of a fragment included at its top, except `on-load` and
+  // `on-redraw`, which the runtime runs. Each has its place, e.g. `4`, or `7.1` in an include, and
+  // the keys it's for, its `modifiers=`.
+  screenActions Index.Code {
+    input {
+      // The screen's layout.
+      node Kdl.Node
+    }
+
+    (code)source {
+      let actions = Ref new
+      let none = Ref new
+      for: child at: i in: input.node.children {
+        // its own handlers, e.g. on-hover, or those of the fragment it includes, by their place
+        let handlers = List new
+        if: child.name startsWith: "on-" then: { handlers add: child }
+        let included = self fragmentOf node: child
+        unless: included.isEmpty then: {
+          let fragment = self fragment path: included
+          for: inner at: j in: fragment.children {
+            if: inner.name startsWith: "on-" then: {
+              inner place="{i}.{j}"
+              handlers add: inner
+            }
+          }
+        }
+        for: handler in: handlers {
+          if: handler.name in: "on-load" "on-redraw" then: { next }
+          let id = handler.place ifAbsent: "{i}"
+          let action = UI.Action new id: id bindings: none
+          let modifiers = handler.properties get: "modifiers"
+          if: modifiers exists then: { action modifiers=modifiers }
+          Mirror put in: actions name: handler.name value: action
+        }
+      }
+      actions
+    }
+  }
+
+  // The screen an option-click on a part opens, by [UI.View](UI.View)'s `inspecting`. It adds the
+  // part's source as its params: `path`, its screen or fragment, e.g. `Todo.Todo.view`; `line`,
+  // where it starts; and `through`, where it ends, in its package. By default it opens the browser,
+  // in a window of its own, at the part, with its lines highlighted. A program can answer another,
+  // e.g. its own editor.
+  browsing Index.Code {
+    output UI.Effect
+
+    (code)source {
+      UI.Effect new {
+        kind "window"
+        screen "Browser.Browser.view"
+        width 1300
+        height 560
+      }
+    }
+  }
+
+  // A screen's theme as its renderer reads it. It holds [UI.Theme](UI.Theme)'s palette, styles,
+  // icons and code, each entry overridden by the theme the screen names, e.g. `view UI.View
+  // theme=Browser.Theme`, and its appearance, text size, font, monospace, size and radius, with the
+  // viewer's [UI.Preferences](UI.Preferences) over them.
+  theme Index.Code {
+    input {
+      // The screen, a [UI.View](UI.View), e.g. `Browser.Browser.view`.
+      screen
+    }
+
+    (code)source {
+      // its own theme, a path, theme=Browser.Theme, or a slot linking one, theme Browser.Theme,
+      // or UI.View's, which names none
+      let own input.screen.theme
+      let themePath ""
+      if: own exists then: {
+        let ownType = Mirror type of: own
+        if: ownType is "Index.String" then: { let themePath own }
+        else: {
+          let links = Mirror links of: own
+          let themePath = links.first ifAbsent: ""
+        }
+      }
+
+      // UI.Theme's, then each theme it links, then its own, e.g. Launcher.Theme's over Browser.Theme's
+      let base = Program resolve path: "UI.Theme"
+      let chain = List new
+      chain add: base
+      unless: themePath.isEmpty then: {
+        let theme = Program resolve path: themePath
+        if: theme isNothing then: {
+          UI.ThemeNotFound raise theme: themePath
+        }
+        unless: theme is base then: {
+          let above = self themeLayers theme: theme
+          for: layer in: above { chain add: layer }
+        }
+      }
+
+      // e.g. its own palette's colors over UI.Theme's, which has none
+      let answer = Ref new
+      let sections "palette" "styles" "icons" "code"
+      for: section in: sections {
+        let merged = Ref new
+        for: layer in: chain {
+          let entries = layer get: section
+          if: entries isNothing then: { next }
+          let names = Mirror slots of: entries
+          for: name in: names {
+            Mirror put in: merged name: name value: entries get: name
+          }
+        }
+        Mirror put in: answer name: section value: merged
+      }
+
+      // e.g. font=Lexend: each layer's own values, the screen's theme's last, but its comment
+      for: layer in: chain {
+        let names = Mirror values of: layer
+        for: name in: names {
+          if: name is "comment" then: { next }
+          Mirror put in: answer name: name value: layer get: name
+        }
+      }
+
+      // the viewer's preferences over them, by name, e.g. appearance=dark over Browser.Theme's light
+      let chosen = UI.Preferences read
+      let names = Mirror slots of: chosen
+      for: name in: names {
+        Mirror put in: answer name: name value: chosen get: name
+      }
+      answer
+    }
+  }
+
+  // A theme and the themes it links, except [UI.Theme](UI.Theme), with the furthest first and it
+  // last, e.g. `Browser.Theme` then `Launcher.Theme` for `Launcher.Theme`.
+  themeLayers Index.Code {
+    input {
+      // The theme, e.g. `Launcher.Theme`.
+      theme
+    }
+    output Index.List
+
+    (code)source {
+      let layers = List new
+      let links = Mirror links of: input.theme
+      for: link in: links {
+        if: link is "UI.Theme" then: { next }
+        let parent = Program resolve path: link
+        if: parent isNothing then: { next }
+        unless: Mirror leadsTo of: parent path: "UI.Theme" then: { next }
+        let above = self themeLayers theme: parent
+        for: layer in: above { layers add: layer }
+      }
+      layers add: input.theme
+      layers
+    }
+  }
+
+  // Draws nodes as parts, each by its place, e.g. `2.1`, except their `on-…` nodes. A screen's own
+  // parts, at its layout's top, each carry their node's place as `group`, e.g. `3`. After an
+  // action, a part whose node mentions none of the names it changed is sent as a [UI.Part](UI.Part)
+  // `same` of its group, which its renderer keeps as it was.
+  parts Index.Code {
+    input {
+      // The [Kdl.Node](Kdl.Node)s to draw.
+      nodes Index.List
+      // The names its bindings read, e.g. the state, and `todo` in a list.
+      names
+      // The names its actions close over, e.g. `todo`.
+      closed
+      // The place of the node they're in, e.g. `2`, or empty for the screen's.
+      place Index.String
+      owner
+      // The screen they're in, e.g. `Todo.Todo.view`.
+      screen Index.String
+      // At a screen's top, after an action, the names it changed.
+      changed Index.Optional
+    }
+    output Index.List
+
+    (code)source {
+      let drawn = List new
+      let top = input.place is ""
+      // what a same part holds, nothing
+      let {
+        none List new
+        noProperties Ref new
+      }
+      // the last if: or unless:, and whether it drew, so the else: after it draws only if it didn't
+      let {
+        branch none
+        branched #true
+      }
+      for: node at: i in: input.nodes {
+        let kind node.name
+        if: kind startsWith: "on-" then: { next }
+        // e.g. 2.1, or 1 at the screen's top
+        let place = "{input.place}.{i}" after: "."
+
+        // if: and unless: read their condition first, even when they're drawn as they were, since
+        // an else: after them draws by it
+        let runs #true
+        if: kind in: "if:" "unless:" then: {
+          let runs = self holds node: node names: input.names
+          let branch node
+          let branched runs
+        }
+        if: kind is "else:" then: {
+          let runs = not: branched
+          let branched #true
+        }
+
+        // after an action, one that reads nothing it changed, as it was; an else: by its if:'s
+        // condition too
+        if: input.changed exists then: {
+          let mentioned = node mentions names: input.changed
+          if: kind is "else:" then: {
+            let before = branch mentions names: input.changed
+            for: name in: before { mentioned add: name }
+          }
+          if: mentioned.isEmpty then: {
+            drawn add: UI.Part new part: "same" values: none properties: noProperties group: i
+            next
+          }
+        }
+
+        // for:, if:, unless: and else:, as they are in code: their parts in their place, with no
+        // part of their own, drawn once per item, or only when the condition holds
+        if: kind in: "for:" "if:" "unless:" "else:" then: {
+          let made = List new
+          if: kind is "for:" then: {
+            let made = self repeated
+              node: node
+              names: input.names
+              closed: input.closed
+              place: place
+              owner: input.owner
+              screen: input.screen
+          }
+          else: {
+            if: runs then: {
+              let made = self parts
+                nodes: node.children
+                names: input.names
+                closed: input.closed
+                place: place
+                owner: input.owner
+                screen: input.screen
+            }
+          }
+          for: each in: made {
+            if: top then: { each group=i }
+            drawn add: each
+          }
+          next
+        }
+
+        // e.g. include Browser.Browser.toolbar, or Wavechi.Order.card order: the parts of another
+        // slot, drawn here
+        let included = self fragmentOf node: node
+        unless: included isEmpty then: {
+          let made = UI.Screens using
+            node: node
+            names: input.names
+            closed: input.closed
+            place: place
+            owner: input.owner
+        }
+        else: {
+          let made = List new
+          made add: UI.Screens part
+            node: node
+            names: input.names
+            closed: input.closed
+            place: place
+            owner: input.owner
+            screen: input.screen
+        }
+        for: each in: made {
+          if: top then: { each group=i }
+          drawn add: each
+        }
+      }
+      drawn
+    }
+  }
+
+  // The parts of a `for:` node's children, drawn once per item of its list, each item under its
+  // name, e.g. `column` in `for: column in: shown.columns`, for their bindings and actions. Each
+  // item's parts share the for:'s place, so an action in one is found as one in the screen is, with
+  // its item among the names it closes over.
+  repeated Index.Code {
+    input {
+      // The for: node, e.g. `for: column in: shown.columns { … }`.
+      node Kdl.Node
+      names
+      closed
+      // The for: node's place, e.g. `3.2`.
+      place Index.String
+      owner
+      screen Index.String
+    }
+    output Index.List
+
+    (code)source {
+      let words = input.node.arguments
+      let name = "{words.first}"
+      let path = words at: 3
+      let items = self bind value: path names: input.names
+      let items = items ifAbsent: { List new }
+      let made = List new
+      for: item in: items {
+        let {
+          names Mirror copy of: input.names
+          closed Mirror copy of: input.closed
+        }
+        Mirror put in: names name: name value: item
+        Mirror put in: closed name: name value: item
+        let drawn = self parts
+          nodes: input.node.children
+          names: names
+          closed: closed
+          place: input.place
+          owner: input.owner
+          screen: input.screen
+        for: each in: drawn { made add: each }
+      }
+      made
+    }
+  }
+
+  // `#true` when an `if:` node's condition holds, or an `unless:` node's doesn't. The condition is
+  // a name, e.g. `if: theming then: { … }`, or a name and a message to its value, e.g. `if: confirm
+  // exists then: { … }`. Nothing counts as false, as it does in code, and anything else that isn't
+  // a boolean is [UI.NotBoolean](UI.NotBoolean).
+  holds Index.Code {
+    input {
+      // The if: or unless: node.
+      node Kdl.Node
+      names
+    }
+    output Index.Boolean
+
+    (code)source {
+      let words = input.node.arguments
+      let raw = words.first
+      let condition = self bind value: raw names: input.names
+      // a message to it, e.g. exists, its answer the condition
+      if: words.length > 2 then: {
+        let message = words at: 2
+        let condition = condition send selector: "{message}"
+        let raw "{raw} {message}"
+      }
+      let condition = condition ifAbsent: #false
+      let type = Mirror type of: condition
+      unless: type is "Index.Boolean" then: {
+        UI.NotBoolean raise line: input.node.line condition: "{raw}"
+      }
+      if: input.node.name is "unless:" then: { return not: condition }
+      condition
+    }
+  }
+
+  // Draws an `include` node, or a part made in the index, named by its path: the parts of the slot
+  // it names, a fragment in the ui dialect, e.g. `include Browser.Browser.column column=column`, or
+  // `Wavechi.Order.card order=order`, in its place. A part made in the index's first value becomes
+  // `value`. Its properties become names the parts read and their actions close over. The parts'
+  // places go under the include node's, e.g. `3.2.1`, so an action in it is found as one in the
+  // screen is.
+  using Index.Code {
+    input {
+      // The include node.
+      node Kdl.Node
+      // The names its bindings read.
+      names
+      // The names its actions close over.
+      closed
+      // The include node's place, e.g. `3.2`.
+      place Index.String
+      owner
+    }
+    output Index.List
+
+    (code)source {
+      let path = self fragmentOf node: input.node
+      let fragment = self fragment path: path
+
+      // the names it reads and closes over, its properties among them, bound, e.g. column=column
+      let {
+        names Mirror copy of: input.names
+        closed Mirror copy of: input.closed
+        keys Mirror slots of: input.node.properties
+      }
+      for: key in: keys {
+        let raw = input.node.properties get: key
+        let bound = self bind value: raw names: input.names
+        Mirror put in: names name: key value: bound
+        Mirror put in: closed name: key value: bound
+      }
+      // a part made in the index's first value, as value, e.g. order in Wavechi.Order.card order
+      if: input.node.name isNot "include" then: {
+        let raw = input.node.arguments first
+        if: raw exists then: {
+          let bound = self bind value: raw names: input.names
+          Mirror put in: names name: "value" value: bound
+          Mirror put in: closed name: "value" value: bound
+        }
+      }
+      self parts
+        nodes: fragment.children
+        names: names
+        closed: closed
+        place: input.place
+        owner: input.owner
+        screen: path
+    }
+  }
+
+  // The path of the slot in the ui dialect a node draws in its place: an include's, e.g.
+  // `Browser.Browser.toolbar` for `include Browser.Browser.toolbar`, or a part made in the index,
+  // named by its path, e.g. `Wavechi.Order.card`, or empty for any other part.
+  fragmentOf Index.Code {
+    input {
+      node Kdl.Node
+    }
+    output Index.String
+
+    (code)source {
+      let name input.node.name
+      if: name is "include" then: { return input.node.arguments.first }
+      let pieces = name split: "."
+      if: pieces.length > 1 then: { return name }
+      ""
+    }
+  }
+
+  // The node of a slot in the ui dialect an include node names, e.g. `Browser.Browser.toolbar`, or
+  // [UI.FragmentNotFound](UI.FragmentNotFound).
+  fragment Index.Code {
+    input {
+      // The fragment's path, e.g. `Browser.Browser.toolbar`.
+      path Index.String
+    }
+    output Kdl.Node
+
+    (code)source {
+      let slot = Program resolve path: input.path
+      if: slot isNothing then: {
+        UI.FragmentNotFound raise path: input.path
+      }
+      let node = Mirror node of: slot
+      if: node isNothing then: {
+        UI.FragmentNotFound raise path: input.path
+      }
+      node
+    }
+  }
+
+  // Draws a node as a [UI.Part](UI.Part), as `drawPart` draws it, or answers how it was drawn
+  // before, if what it reads is as it was then, e.g. a column's row a click elsewhere didn't touch.
+  // The running program keeps it by its screen, line and place and what it reads, as
+  // [Kdl.Node.reads](Kdl.Node.reads) finds it.
+  part Index.Code {
+    input {
+      node Kdl.Node
+      names
+      closed
+      // The node's place, e.g. `2.1`.
+      place Index.String
+      owner
+      // The screen it's in, e.g. `Todo.Todo.view`.
+      screen Index.String
+    }
+    output UI.Part
+
+    (code)source {
+      let fingerprint = input.node reads names: input.names closed: input.closed
+      let key "{input.screen}|{input.node.line}|{input.place}|{fingerprint}"
+      let kept = Cache at key: key
+      if: kept exists then: { return kept }
+      let drawn = self drawPart
+        node: input.node
+        names: input.names
+        closed: input.closed
+        place: input.place
+        owner: input.owner
+        screen: input.screen
+      Cache keep key: key value: drawn
+    }
+  }
+
+  // Draws a node as a [UI.Part](UI.Part). It reads the bindings in the node's values and
+  // properties, sets a field's `binds`, and makes its `on-…` children its actions.
+  drawPart Index.Code {
+    input {
+      node Kdl.Node
+      names
+      closed
+      // The node's place, e.g. `2.1`.
+      place Index.String
+      owner
+      // The screen it's in, e.g. `Todo.Todo.view`.
+      screen Index.String
+    }
+    output UI.Part
+
+    (code)source {
+      // the node, and the names its bindings read
+      let {
+        node input.node
+        names input.names
+      }
+      let values = collect: value in: node.arguments {
+        UI.Screens bind value: value names: names
+      }
+      let properties = Ref new
+      let keys = Mirror slots of: node.properties
+      for: key in: keys {
+        let raw = node.properties get: key
+        let bound = UI.Screens bind value: raw names: names
+        Mirror put in: properties name: key value: bound
+      }
+      let part = UI.Part new {
+        part node.name
+        values
+        properties
+        // where it's written, e.g. Todo.Todo.view from line 42 to 50, so a renderer can browse it
+        source Ref new path: input.screen line: node.line end: node.end
+      }
+
+      // e.g. field draft binds draft, as code text binds text. The renderer sets it as the
+      // user types. It's a field's or code's first value, a bare name, a Kdl.Name
+      let first = node.arguments first
+      if: node.name in: "field" "code" then: {
+        let firstType = Mirror type of: first
+        if: firstType is "Kdl.Name" then: { part binds="{first}" }
+      }
+
+      // its on-… children are its actions, each by its place, with the names it closes over
+      let actions = Ref new
+      let hasActions #false
+      for: child at: i in: node.children {
+        unless: child.name startsWith: "on-" then: { next }
+        let closes = child closing names: input.closed
+        let action = UI.Action new id: "{input.place}.{i}" bindings: closes
+        // on-delay's wait, read from its duration, e.g. 2000 for "2s", so a renderer only waits.
+        // Written as text, its syntax checked it reads; bound, e.g. toast.delay, it's read here
+        if: child.name is "on-delay" then: {
+          let written = child.arguments first
+          let text = UI.Screens bind value: written names: names
+          let wait = UI.Duration milliseconds of: text
+          if: wait isNothing then: {
+            UI.DurationInvalid raise text: text node: "on-delay" line: child.line
+          }
+          action delay=wait
+          let hold = child.properties get: "hold"
+          if: hold exists then: { action hold=hold }
+        }
+        Mirror put in: actions name: child.name value: action
+        let hasActions #true
+      }
+      if: hasActions then: { part actions=actions }
+
+      let children = UI.Screens parts
+        nodes: node.children
+        names: names
+        closed: input.closed
+        place: input.place
+        owner: input.owner
+        screen: input.screen
+      part children=children
+    }
+  }
+
+  // Reads the binding of a value in a part. A bare name, a [Kdl.Name](Kdl.Name), is a path's value,
+  // e.g. `todo.title`. `{x}` is filled into quoted text. Anything else is itself.
+  bind Index.Code {
+    input {
+      value Index.Optional
+      names
+    }
+
+    (code)source {
+      let value input.value
+      let type = Mirror type of: value
+      // a bare name, e.g. todo.title, its value
+      if: type is "Kdl.Name" then: {
+        return Mirror read path: "{value}" names: input.names
+      }
+      unless: type is "Index.String" then: { return value }
+      value fill names: input.names
+    }
+  }
+}
+
+// The code that draws [UI.Part](UI.Part)s for a platform, and the protocol it keeps. It opens a
+// screen by sending [UI.Opened](UI.Opened), draws the [UI.Screen](UI.Screen) it gets back, holds
+// its state, and sets a part's `binds` as the user types. When the user takes an action, it sends
+// [UI.Acted](UI.Acted) and draws the screen it gets back. The host carries these.
+//
+// A renderer says below what its platform can do beyond that, and a part asks for it by name. A
+// renderer that can't do it does without. When a screen fails, it opens
+// [UI.Failure.view](UI.Failure.view) in its place, with the failure, its error, cause, stacktrace
+// and failure file, as its params, and shows the error as text only if that fails too.
+Renderer Index.Ref {
+  // `#true` when it can open a screen in its own window, for `opens="window"`, e.g. a link to the
+  // browser. Without, the screen opens in place.
+  windows Index.Boolean
+  // `#true` when it has keyboard shortcuts, for `shortcut="mod+s"`. `mod` is command on Apple
+  // platforms and control elsewhere.
+  shortcuts Index.Boolean
+  // `#true` when a part has a menu on a right-click or a long press.
+  contextMenu Index.Boolean
+  // `#true` when it has a pointer. If so, it supports a screen's `on-hover`, told as the part under
+  // the pointer changes, with the keys held, a style's `hovered`, and `on-click` with keys held,
+  // e.g. `modifiers="option"`, which it takes before the part clicked. Without a pointer,
+  // `on-hover` never runs, and `on-click` runs by what the platform has, if anything.
+  pointer Index.Boolean
+  // `#true` when it draws `layer` parts over the screen, at a corner or over another part.
+  layers Index.Boolean
+  // `#true` when it draws a screen again part by part, keeping each part that's still there, e.g. a
+  // field's focus, and can replace how one kind of part is drawn, redrawing only those.
+  redrawsParts Index.Boolean
+  // `#true` when it can copy and paste a part, as its KDL.
+  clipboard Index.Boolean
+  // `#true` when its app has a menu bar, which a screen's shortcuts also appear in.
+  menuBar Index.Boolean
+  // The width below which a screen is compact, so `compact="column"` stacks a row, e.g. narrower
+  // than 480 points.
+  compact
+
+  // The renderer for a view on a web page, `<bs-view src="…/ui/<screen>">`, defined by
+  // `web/backstep.js`. Any page can include it from the program serving the view. The program's own
+  // app page at `/ui/<screen>` is one, with a view filling it. Each view draws in a shadow root of
+  // its own, so the page's styles and its theme don't meet.
+  //
+  // It sends [UI.Opened](UI.Opened) as `GET /ui/<screen>.json`, with its params as the query. It
+  // sends [UI.Acted](UI.Acted) as a `POST` there, and `UI.Opened` with its state as a `POST`
+  // without an action. Each is answered with the [UI.Screen](UI.Screen) as JSON, by
+  // [UI.Screens.served](UI.Screens.served). It gets events, e.g. [UI.Redraw](UI.Redraw), as
+  // server-sent events from `/ui/events`.
+  //
+  // A window is a popup, a shortcut is a keydown, and the clipboard is the browser's, as text. Each
+  // part is a `<bs-part>` web component, drawn by the class `web/parts.js` defines for its name.
+  // That class can be replaced to redraw only that kind of part. A layer is a box over the view,
+  // out of its flow. A screen part is a `<bs-view>` of its own, scaled to fit at a size it's given.
+  // A [UI.Resolved](UI.Resolved) for the failure a view drew `UI.Failure.view` for draws the screen
+  // it answers in its place. A window that fits what it shows opens as a popup at a size of its
+  // own, since it can't be measured first. Its keys go to the view the focus or the pointer's in,
+  // or to the page's only one.
+  //
+  // It runs a copy of its program, from `/bs/packages`, by `web/runtime.js`, and tries each action
+  // there first. An action that needs nothing but the view, e.g. a hover, is answered at once. One
+  // that reaches for a host function, e.g. its data, fails there and is sent to the program, which
+  // runs it again for real. A commit's `UI.Redraw` loads the copy again.
+  web UI.Renderer windows=#true shortcuts=#true contextMenu=#true clipboard=#true menuBar=#false pointer=#true layers=#true redrawsParts=#true compact="narrower than 480px"
+
+  // The renderer for a Mac app's windows, in SwiftUI, by the Swift package's `BackstepUI`, e.g. the
+  // browser app's, opened from the launcher's home or by `Desktop.Window open`. It sends
+  // [UI.Opened](UI.Opened) and [UI.Acted](UI.Acted) to its program, in its own process or over HTTP
+  // to the host serving it, by the same events as the web's. It gets [UI.Redraw](UI.Redraw) as the
+  // program pushes it.
+  //
+  // It draws [UI.Part](UI.Part)s as the platform's own controls. A column and row are stacks, a
+  // list is a stack its outermost scrolls, a button is a `Button`, `style="link"` is a link, and
+  // `style="tree"` is an entry with `selected=#true` highlighted. A field is a `TextField`, a
+  // checkbox is a checkbox, and code is an `NSTextView`, unwrapped, with line numbers, highlighted
+  // by [Index.String.kdlTokens](Index.String.kdlTokens), and command-s is its `on-save`. Each part
+  // is a SwiftUI view identified by its place, so a redraw keeps the views still there. A layer is
+  // an overlay, at a corner of the window or over the part it names, which can be one of the
+  // toolbar's. A toolbar is the window's own, compact or tall by its style's `height`.
+  //
+  // A [UI.Resolved](UI.Resolved) for the failure a screen drew `UI.Failure.view` for draws the
+  // screen it answers in its place. A screen part is a screen of its own drawn in place, its
+  // toolbar a bar across its top, scaled to fit at a size it's given, and with `fits=#true`, its
+  // window fits it once it's first drawn. While the keys a screen's `on-click` takes are held, a
+  // button that's off can still be clicked, for it.
+  //
+  // A program served over HTTP, e.g. by the launcher's service, has a copy here, booted in
+  // JavaScriptCore from its `/bs/packages` and shared by its windows. Each action is tried there
+  // first, as the web's is. A program in this process answers every action itself.
+  //
+  // Not yet: shortcuts, the clipboard as parts, and the menu bar. Its look is its screen's
+  // [UI.Theme](UI.Theme): its palette's colors, light and dark, the platform's own where it gives
+  // none, its fonts, registered from the web renderer's, and each `style=` as SwiftUI modifiers.
+  macos UI.Renderer windows=#true shortcuts=#false contextMenu=#false clipboard=#false menuBar=#false pointer=#true layers=#true redrawsParts=#true compact="narrower than 480 points"
+}
+

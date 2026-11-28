@@ -1,0 +1,115 @@
+// The package of KDL as values, for dialects written in code, and of the parse dialect that matches
+// them. A [Node](Kdl.Node) is a KDL node as a value, and [ParseDialect](Kdl.ParseDialect) matches
+// series of them.
+package Kdl "@indexes/core/index"
+
+// A KDL node as a value, e.g. `button "Add" { on-tap { … } }`. A parse rule matches it, and `as=`
+// names it.
+Node Index.Ref {
+  // The node's name, e.g. `button`.
+  name Index.String
+  // The node's type annotation, e.g. `ui` for `(ui)layout`.
+  annotation Index.String Index.Optional
+  // The node's values, in order, e.g. `"Add"`. A value with a type annotation is of that type, e.g.
+  // `(date-time)"…"` is a time.
+  arguments Index.List
+  // The node's properties, by name, e.g. `gap=8`.
+  properties
+  // The node's child nodes, each a [Kdl.Node](Kdl.Node).
+  children Index.List {
+    item Kdl.Node
+  }
+  // The line the node was read from.
+  line Index.Number Index.Optional
+  // The line the node ends on, e.g. its closing brace's, or its own for a node on one line.
+  end Index.Number Index.Optional
+
+  // The node read in the index dialect. Its values are links, its properties and children are
+  // slots, and its typed values link their types, e.g. a failure file's event. Built in.
+  value Index.Code
+
+  // The names the node mentions, e.g. `row` and not the column it's in, from those given, e.g. a
+  // screen's closed ones. That way an action carries only what it reads. Built in.
+  closing Index.Code {
+    input {
+      // Each name the node might close over.
+      names
+    }
+  }
+
+  // A fingerprint, as text, of what a node in the ui dialect reads. It holds the value of each name
+  // its parts bind, bare or as `{x}`, and of each closed name its handlers close over. Of each
+  // value it holds only the slots the node reads, e.g. `row`'s `name` and `path`.
+  //
+  // It covers the node's text and the fragments it includes. A part that's drawn is kept, and drawn
+  // again only when what it reads changes. Built in.
+  reads Index.Code {
+    input {
+      // The names its parts read, e.g. a screen's `state` and `todo` in a list.
+      names
+      // The names its handlers close over, e.g. `todo`.
+      closed
+    }
+    output Index.String
+  }
+
+  // Which of the given names the node mentions, e.g. `inspected`, in its text or in a fragment it
+  // includes, however deep. A screen then draws again only what reads a name that changed. Built
+  // in.
+  mentions Index.Code {
+    input {
+      // Each name it might mention, e.g. a screen's state names that changed.
+      names
+    }
+    output Index.List
+  }
+
+  // Runs the node's children as code, e.g. an `on-tap`'s, on `self`, with `names`. Its `let x = …`
+  // lines set slots of `names`. Answers its last line's answer. Built in.
+  run Index.Code {
+    input {
+      // The ref or record it runs on.
+      self
+      // The names the code can change, e.g. a screen's `state`.
+      names
+      // The code's name in traces, e.g. `Todo.Todo.view`.
+      code Index.String Index.Optional
+      // The names of a screen handler's state, e.g. `path` and `back`. The code reads them as one
+      // record, `state`, and sets them as one, `let state = …`.
+      state Index.List Index.Optional
+    }
+  }
+}
+
+// A bare word in a dialect's node, e.g. `todos` in a layout's `list todos`. A dialect reads it as a
+// name, and reads a quoted one, `"todos"`, as text. Its text is itself, e.g. `"{name}"`.
+Name Index.Type Index.String
+
+// KDL's `#null`, as a slot linking it, since a value is never null.
+Null Index.Ref
+
+// The rules that match a series of KDL nodes, the way Red's `parse` matches a block. They're for
+// dialects written in code.
+//
+// A code slot whose source is `(parse)` matches its input's nodes: a dialect's node, e.g.
+// `Todo.Todo.view.layout`, matched by its children, a [Kdl.Node](Kdl.Node) matched by its children,
+// or a list of them. Its rules run in order, each matching from where the last left off, and all of
+// the nodes must match. If they don't, it fails as `Errors.ParseFailed`, naming the line it got
+// furthest to. It answers the values its `keep`s kept, in order.
+//
+// A node's name, e.g. `button`, matches one node with that name. A name with `*`, e.g. `on-*` or
+// `*:`, matches a node whose name has any text in its place. `skip` matches any one node. Its
+// values match all of the node's, each in its place: a type matches by type, e.g. `Index.String`,
+// `skip` matches any one, and anything else matches by being equal. A last `...` allows more
+// values, as `skip` with no values does. `as=b` names the node, a `Kdl.Node`, for the rules and
+// code after it. `properties=#false` matches only a node with none.
+//
+// Its children run once it matches: `into` matches the node's children with its own rules, and `do`
+// and `keep` work as below. `some` matches its rules one or more times, `any` zero or more, `opt`
+// zero or once. `one-of` matches the first of its rules that matches. `group` matches its rules in
+// order as one, e.g. one of `one-of`'s. `not` matches, moving nowhere, where its rules don't. `rule
+// part { … }` names its rules, which use `part` runs, so a rule can match nodes inside nodes. `keep
+// b.name` keeps a name's value, and `keep { … }` its code's answer. `do { … }` runs code. `end`
+// matches only where the nodes end. Code in `do` and `keep` is the code dialect, and shares the
+// parse's names.
+ParseDialect Index.Dialect annotation=parse

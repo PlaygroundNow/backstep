@@ -1,0 +1,634 @@
+/* every glyph of Phosphor, the icons a theme names by glyph=, each a class, e.g. ph ph-cube, or
+   ph-fill ph-cube for its filled weight. Their fonts are the page's, by fonts.css, since a shadow
+   root's @font-face isn't used */
+@import url("./fonts/phosphor/regular/style.css");
+@import url("./fonts/phosphor/fill/style.css");
+
+/* A view's look, in its shadow root. Each kind of part is a custom element, e.g. bs-row, laid out
+   by its tag. The theme's styles, by theme.js, are in a style of their own after this. The view
+   itself is the host, so a page's own styles don't reach in, nor these out. */
+
+:host {
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  overflow: auto;
+  color-scheme: light dark;
+  font-family: system-ui, sans-serif;
+  font-size: 14px;
+  --line: color-mix(in srgb, currentColor 14%, transparent);
+  --selected: color-mix(in srgb, Highlight 30%, transparent);
+}
+/* the screen's theme's font, size and colors, by theme.js, else the browser's own, in its screen
+   style's padding, e.g. none for the browser's panes, flush to its edges */
+:host {
+  padding: var(--screen-padding, 12px) var(--screen-padding, 16px);
+  font-family: var(--font, system-ui, sans-serif);
+  font-size: var(--size, 14px);
+  color: var(--color-text, CanvasText);
+  background: var(--color-background, Canvas);
+}
+/* each kind of part is a custom element, e.g. bs-row, laid out by its tag */
+bs-column,
+bs-list {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+bs-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  min-width: 0;
+}
+/* a row's columns share its room, grow=2 taking twice as much, width=200 just that */
+bs-row > bs-column {
+  flex: var(--grow, 1) 1 0;
+  align-self: stretch;
+}
+bs-row > [style*="--width:"] {
+  flex: 0 0 var(--width);
+}
+/* inset=24: set in from the left, past its style's padding and bleed, e.g. a tree's nested
+   entries */
+[style*="--inset:"] {
+  /* over its style's own padding, which the theme's rules set after this sheet's */
+  padding-left: calc(var(--pad, 0px) + var(--bleed, 0px) + var(--inset)) !important;
+}
+/* width=200 anywhere else, e.g. a column on its own, a part in a column */
+[style*="--width:"] {
+  width: var(--width);
+  box-sizing: border-box;
+}
+/* text beside other parts in a row, cut short when there's no room */
+bs-row > bs-text {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* spacer: the room left over, shared among a row's or column's spacers by grow */
+bs-spacer {
+  flex: var(--grow, 1) 1 0;
+  min-width: 0;
+  min-height: 0;
+}
+bs-field {
+  display: flex;
+}
+/* a field shares a row's room, but in a column takes only its own height */
+bs-row > bs-field {
+  flex: 1;
+}
+/* a field without a border: text edited in place, e.g. a comment */
+bs-field .bare {
+  resize: none;
+  border: none;
+  background: none;
+  color: inherit;
+  padding: 0;
+  outline-offset: 2px;
+}
+bs-title,
+bs-code {
+  display: block;
+}
+/* a list in a row: its rows laid out in the row, sharing its room, e.g. cards side by side */
+bs-row > bs-list {
+  display: contents;
+}
+bs-row > bs-list > * {
+  flex: 1 1 0;
+  min-width: 0;
+  align-self: stretch;
+}
+/* width=360 on one of them: at most that wide, and narrower when there's no room */
+bs-row > bs-list > [style*="--width:"] {
+  flex: 0 1 var(--width);
+  max-width: 100%;
+}
+/* compact=column: a row that stacks on a compact screen */
+@media (max-width: 480px) {
+  bs-row.compact-column {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  bs-row.compact-column > *,
+  bs-row.compact-column > bs-list > * {
+    flex: auto;
+  }
+}
+h1 {
+  margin: 0 0 8px;
+  font-size: 1.3rem;
+  overflow-wrap: anywhere;
+}
+bs-field textarea {
+  flex: 1;
+  font: inherit;
+  padding: 6px 8px;
+  resize: vertical;
+  field-sizing: content;
+}
+input[type="text"] {
+  flex: 1;
+  font: inherit;
+  padding: 6px 8px;
+}
+button {
+  font: inherit;
+  padding: 6px 12px;
+}
+/* a link's and a tree entry's shape; their colors, padding and corners are the theme's */
+button.link,
+button.tree {
+  border: none;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+button.link {
+  padding: 0 2px;
+  font-size: 0.9em;
+}
+button.tree {
+  text-align: left;
+  width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* code: the window's height below it, set as it's drawn, scrolled within */
+/* code takes the room left in what holds it, e.g. a pane below its header or a view below its
+   toolbar, less what follows it, e.g. a failure's message, and scrolls within it */
+bs-code {
+  flex: 1 1 0;
+  min-height: 160px;
+  overflow: hidden;
+  font-size: 13px;
+  font-family: var(--monospace, ui-monospace, Menlo, monospace);
+}
+bs-code .cm-editor .cm-content,
+bs-code .cm-editor .cm-gutters {
+  font-family: var(--monospace, ui-monospace, Menlo, monospace);
+}
+bs-code .cm-editor {
+  height: 100%;
+}
+/* lines highlighted, e.g. a part option-clicked, in the theme's selected color */
+.cm-marked {
+  background: var(--color-selected, Highlight);
+}
+/* codemirror's own colors, in light and dark */
+bs-code .cm-editor .cm-gutters {
+  background: transparent;
+  color: GrayText;
+  border-right: 1px solid var(--line);
+}
+bs-code .cm-editor .cm-activeLine,
+bs-code .cm-editor .cm-activeLineGutter {
+  background: color-mix(in srgb, currentColor 5%, transparent);
+}
+bs-code .cm-editor .cm-cursor {
+  border-left-color: currentColor;
+}
+bs-code .cm-editor .cm-selectionBackground,
+bs-code .cm-editor.cm-focused .cm-selectionBackground {
+  background: var(--selected);
+}
+bs-code textarea {
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  border: none;
+  font: 13px/1.5 var(--monospace, ui-monospace, Menlo, monospace);
+  padding: 8px;
+  white-space: pre;
+}
+/* the toolbar: a bar across the top, its title's rest dimmed. Its height and text's size are its
+   theme's toolbar style's, e.g. a large one's, toolbar large=#true */
+bs-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  /* over what's below it, so its style's shadow, e.g. the theme's, falls on it */
+  position: relative;
+  z-index: 2;
+  margin: calc(-1 * var(--screen-padding, 12px)) calc(-1 * var(--screen-padding, 16px))
+    var(--screen-padding, 12px);
+  padding: 0 16px;
+}
+/* another screen drawn here, filling the room, or at its size, centered and scaled to fit */
+bs-screen {
+  display: flex;
+  flex: 1 1 0;
+  min-height: 0;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+bs-screen[style*="--width:"] {
+  width: auto;
+}
+bs-screen > .screen-frame {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+bs-screen > .screen-frame > bs-view {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+/* a column that asks to scroll, e.g. a page taller than its window, in the room it's given */
+bs-column.scrolls {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+}
+/* maxHeight=420: at most that tall, as tall as what it holds below it, e.g. a sheet's results,
+   which grows to fit them rather than taking a room it's given */
+bs-column[style*="--max-height:"] {
+  max-height: var(--max-height);
+}
+bs-column.scrolls[style*="--max-height:"] {
+  flex: 0 1 auto;
+}
+bs-toolbar h1 {
+  margin: 0;
+  font-size: 1.1em;
+  color: inherit;
+}
+bs-toolbar h1 .style-faint {
+  color: inherit;
+  opacity: 0.65;
+  font-weight: 500;
+}
+/* columns: panes side by side, scrolling sideways, as tall as the window below */
+bs-columns {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  flex: 1;
+  min-height: 0;
+}
+/* flush, a gap of 0: a line between its panes, in the theme's line color */
+bs-columns.flush bs-pane {
+  border-right: 1px solid var(--color-line, var(--line));
+}
+/* the screen, as tall as its view, e.g. the window on the app page, so a columns fills what's
+   left below its toolbar, and its panes and code scroll in it */
+main {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+bs-pane {
+  position: relative;
+  /* narrowing to its peek under a stacked pane, or back, as its columns style says */
+  transition: flex-basis var(--move-duration, 0ms) var(--move-easing, ease-in-out);
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 var(--width, 300px);
+  min-height: 0;
+  overflow-y: auto;
+  box-sizing: border-box;
+}
+/* motion=fade: a pane in place at once, a new one fading in */
+bs-columns.fade bs-pane {
+  transition: none;
+  animation: backstep-fade-in var(--move-duration, 0ms) var(--move-easing, ease-in-out);
+}
+@keyframes backstep-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+/* under a stacked pane: clipped to its peek, and further while the pointer's over it */
+bs-pane.covered {
+  overflow: hidden;
+  flex-basis: var(--peek, 40px);
+}
+bs-pane.covered:hover {
+  flex-basis: var(--hover-peek, var(--peek, 40px));
+}
+bs-pane.grow {
+  flex: 1 0 var(--width, 360px);
+}
+bs-header {
+  border-bottom: 1px solid
+    var(--color-line, color-mix(in srgb, CanvasText 14%, transparent));
+  margin-bottom: 4px;
+  padding-bottom: 4px;
+}
+bs-footer {
+  margin-top: auto;
+}
+bs-pane .resize {
+  position: absolute;
+  top: 0;
+  right: -4px;
+  width: 8px;
+  height: 100%;
+  cursor: col-resize;
+}
+/* an entry: a row of a list, its detail and count dimmed at its right */
+/* an entry is a block of its own, not inline in a line of text, which would add a line's height
+   around it, e.g. in a footer's well */
+bs-entry {
+  display: flex;
+  cursor: pointer;
+}
+button.entry {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  padding: 0;
+  cursor: pointer;
+}
+button.entry .label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+button.entry .detail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 50%;
+}
+/* an entry with a note: its label over it, its icon larger beside both */
+button.entry.noted .lines {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+button.entry.noted .label {
+  font-weight: 600;
+}
+/* its end cut off first, as its start says the most */
+button.entry.noted .note {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* code=#true: its label and note as code, in the theme's monospace, colored by their tokens */
+button.entry.code .label,
+button.entry.code .note {
+  font-family: var(--monospace, ui-monospace, Menlo, monospace);
+  font-weight: normal;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* wraps: all of its label and note, on as many lines as they take, e.g. a variable's value */
+button.entry.wraps {
+  align-items: flex-start;
+}
+button.entry.wraps .label,
+button.entry.wraps .note {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  direction: ltr;
+}
+button.entry.noted .icon {
+  font-size: 30px;
+}
+/* style=action: a wide button, its icon then its label, looking as its theme says */
+button.action {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+bs-image {
+  display: flex;
+}
+button.entry .disclosure {
+  width: 10px;
+  opacity: 0.6;
+}
+/* a popover: over everything, by the part it's in, placed by parts.js */
+bs-popover {
+  position: fixed;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+}
+.popovers {
+  display: contents;
+}
+/* an icon: a glyph of Phosphor in its color, set by theme.js, a size over its text's */
+.icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 1.15em;
+  height: 1.15em;
+  font-size: var(--icon-size, 1.15em);
+  line-height: 1;
+}
+button.entry .accessory {
+  cursor: pointer;
+}
+/* a menu, not drawn where it is, and the popup a right-click shows */
+/* a text with nothing to show draws nothing, e.g. a status with none */
+bs-text:empty {
+  display: none;
+}
+/* menus and keys, whose parts aren't drawn: a list's rows are items too, so only these */
+bs-menu,
+bs-keys {
+  display: none;
+}
+/* the toolbar's title between its leading buttons, e.g. back, and its trailing ones */
+/* its title takes the room left, its buttons after it at its trailing edge, as the macOS
+   toolbar's, a list's among them, e.g. the browser's tools */
+bs-toolbar bs-title {
+  flex: 1;
+}
+bs-toolbar button {
+  border: none;
+  background: none;
+  color: inherit;
+  font-size: inherit;
+  padding: 3px 6px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+bs-toolbar button:hover:not(:disabled) {
+  background: rgb(255 255 255 / 0.15);
+}
+bs-toolbar button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.popup-menu {
+  position: fixed;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  min-width: 180px;
+  padding: 4px;
+}
+.popup-menu button {
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  padding: 4px 10px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.popup-menu button:hover {
+  background: var(--color-selected, Highlight);
+}
+.popup-menu hr {
+  border: none;
+  border-top: 1px solid var(--color-line, GrayText);
+  margin: 4px 0;
+}
+/* a sheet: a dialog over the screen */
+bs-sheet {
+  position: fixed;
+  inset: 0;
+  z-index: 15;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgb(0 0 0 / 0.25);
+}
+bs-sheet .panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 360px;
+}
+.error {
+  color: #b3261e;
+  white-space: pre-wrap;
+}
+/* option held: the part under the pointer, outlined, and where it's written at the bottom left */
+/* a layer: over the view, out of its flow, letting the pointer through. Its parts
+   fill it, e.g. an outline over the part it's over */
+bs-layer {
+  position: absolute;
+  z-index: 10;
+  pointer-events: none;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+}
+bs-layer > * {
+  flex: 1;
+  box-sizing: border-box;
+}
+/* a layer that takes the pointer, e.g. a toast, its text selectable */
+bs-layer.interactive {
+  pointer-events: auto;
+}
+/* a part with an on-tap of its own, e.g. a row, as clickable, and every button, but one that's off */
+.tappable,
+button {
+  cursor: pointer;
+}
+button:disabled {
+  cursor: default;
+}
+/* while the keys a screen's on-click takes are held, a disabled button lets the click
+   through to it */
+:host(.taking) button:disabled {
+  pointer-events: none;
+}
+/* the arrow at a line pointed at, e.g. where a debugged run is stopped, in the palette's pointer */
+.cm-lineNumbers .cm-gutterElement.cm-pointed {
+  position: relative;
+}
+/* an outline in the pointer color around a dot in the stop color, as an editor's debugger's */
+.cm-lineNumbers .cm-gutterElement.cm-pointed::before {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 50%;
+  width: 13px;
+  height: 11px;
+  transform: translateY(-50%);
+  background: var(--color-pointer, #e5c07b);
+  -webkit-mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 13 11'><path d='M1 1h6.5L12 5.5 7.5 10H1z' fill='none' stroke='black' stroke-width='1.5' stroke-linejoin='round'/></svg>") center / contain no-repeat;
+  mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 13 11'><path d='M1 1h6.5L12 5.5 7.5 10H1z' fill='none' stroke='black' stroke-width='1.5' stroke-linejoin='round'/></svg>") center / contain no-repeat;
+}
+.cm-lineNumbers .cm-gutterElement.cm-pointed::after {
+  content: "";
+  position: absolute;
+  left: 5px;
+  top: 50%;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  transform: translateY(-50%);
+  background: var(--color-stop, #e5534b);
+}
+
+/* text as markdown, e.g. a ref's comment: its blocks spaced, links in the accent color */
+bs-text.markdown {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+/* in a row, it takes the room left and wraps, unlike a line of text cut short */
+bs-row > bs-text.markdown {
+  flex: 1 1 0;
+  white-space: normal;
+  overflow: visible;
+}
+bs-text.markdown p,
+bs-text.markdown ul,
+bs-text.markdown ol,
+bs-text.markdown pre,
+bs-text.markdown blockquote {
+  margin: 0;
+}
+bs-text.markdown ul,
+bs-text.markdown ol {
+  padding-left: 1.2em;
+}
+bs-text.markdown .heading {
+  font-weight: 600;
+}
+bs-text.markdown blockquote {
+  padding-left: 8px;
+  opacity: 0.75;
+}
+bs-text.markdown code,
+bs-text.markdown pre {
+  font-family: var(--monospace, ui-monospace, monospace);
+  font-size: 0.92em;
+}
+bs-text.markdown a {
+  color: var(--color-accent, LinkText);
+  text-decoration: none;
+}
+bs-text.markdown a:hover {
+  text-decoration: underline;
+}

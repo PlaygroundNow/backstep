@@ -1,0 +1,84 @@
+{
+  "configurations": [
+    {
+      "type": "swift",
+      "request": "launch",
+      "args": [],
+      "cwd": "${workspaceFolder:backstep}/swift",
+      "name": "Debug bs-swift (swift)",
+      "target": "bs-swift",
+      "configuration": "debug",
+      "preLaunchTask": "swift: Build Debug bs-swift (swift)"
+    },
+    {
+      "type": "swift",
+      "request": "launch",
+      "args": [],
+      "cwd": "${workspaceFolder:backstep}/swift",
+      "name": "Release bs-swift (swift)",
+      "target": "bs-swift",
+      "configuration": "release",
+      "preLaunchTask": "swift: Build Release bs-swift (swift)"
+    },
+    {
+      "type": "swift",
+      "request": "launch",
+      "args": [],
+      "cwd": "${workspaceFolder:backstep}/launcher/macos",
+      "name": "Debug BackstepLauncher (launcher/macos)",
+      "target": "BackstepLauncher",
+      "configuration": "debug",
+      "preLaunchTask": "swift: Build Debug BackstepLauncher (launcher/macos)"
+    },
+    {
+      "type": "swift",
+      "request": "launch",
+      "args": [],
+      "cwd": "${workspaceFolder:backstep}/launcher/macos",
+      "name": "Release BackstepLauncher (launcher/macos)",
+      "target": "BackstepLauncher",
+      "configuration": "release",
+      "preLaunchTask": "swift: Build Release BackstepLauncher (launcher/macos)"
+    },
+    {
+      "type": "swift",
+      "request": "launch",
+      "args": [],
+      "cwd": "${workspaceFolder:backstep}/launcher/macos",
+      "name": "Debug BackstepService (launcher/macos)",
+      "target": "BackstepService",
+      "configuration": "debug",
+      "preLaunchTask": "swift: Build Debug BackstepService (launcher/macos)"
+    },
+    {
+      "type": "swift",
+      "request": "launch",
+      "args": [],
+      "cwd": "${workspaceFolder:backstep}/launcher/macos",
+      "name": "Release BackstepService (launcher/macos)",
+      "target": "BackstepService",
+      "configuration": "release",
+      "preLaunchTask": "swift: Build Release BackstepService (launcher/macos)"
+    },
+    {
+      "type": "swift",
+      "request": "launch",
+      "args": [],
+      "cwd": "${workspaceFolder:backstep}/launcher/macos",
+      "name": "Debug BackstepBrowser (launcher/macos)",
+      "target": "BackstepBrowser",
+      "configuration": "debug",
+      "preLaunchTask": "swift: Build Debug BackstepBrowser (launcher/macos)"
+    },
+    {
+      "type": "swift",
+      "request": "launch",
+      "args": [],
+      "cwd": "${workspaceFolder:backstep}/launcher/macos",
+      "name": "Release BackstepBrowser (launcher/macos)",
+      "target": "BackstepBrowser",
+      "configuration": "release",
+      "preLaunchTask": "swift: Build Release BackstepBrowser (launcher/macos)"
+    }
+  ]
+}

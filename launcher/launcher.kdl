@@ -1,0 +1,660 @@
+// The package that keeps projects running on the desktop, and specifies the nav menu. It serves
+// them by name, commits them when they're saved, and rings them with its alarm.
+//
+// It's a program like any other, booted by the host as `launcher`, so you open, edit and commit it
+// in the browser, and it runs its new source at once.
+package Launcher "@indexes/core/index" "@indexes/core/events" "@indexes/core/sql" "@indexes/core/ui" "@indexes/core/host" "./desktop"
+
+// The startup code for the [Launcher](Launcher) package, which registers events for starting
+// programs, committing edits and triggering scheduled events. It runs when the host starts it, and
+// when it reloads, to serve, ring and run every project.
+Launcher Index.Ref port=8787 seconds=60 {
+  // The event slot for the host starting the launcher.
+  evt_launched Host.Launched Launcher.Launcher.start
+  // The event slot for a program asking to open a screen where you chose.
+  evt_opening Host.Opening Launcher.Launcher.opening
+  // The event slot for the launcher committing. It starts again, which keeps what's already
+  // running.
+  evt_committed Index.Committed Launcher.Launcher.start
+  // The event slot for a file in a watched folder being saved, e.g. from an editor.
+  evt_changed Host.FileChanged Launcher.Launcher.saved
+  // The event slot for the alarm ringing.
+  evt_alarm Events.Alarm Launcher.Launcher.ring
+  // The event slot for a run failing, in the launcher or a project.
+  evt_failed Run.Failed Launcher.Launcher.failed
+
+  // Shows a failure on the tray. The badge stays until the browser's opened from the menu, and the
+  // tooltip says what failed.
+  failed Index.Code {
+    input Run.Failed
+
+    (code)source {
+      let tooltip "{input.program} failed: {input.error}"
+      Desktop.Tray update tray: "Launcher.Tray" badge: "!" tooltip: tooltip
+    }
+  }
+
+  // Serves on its port, rings its alarm, boots each project and serves it at its name, and watches
+  // every program's folders. Anything already running, ringing or watched is left as it is.
+  start Index.Code {
+    (code)source {
+      Host.Server listen port: self.port
+      Host.Alarm every seconds: self.seconds
+      Host.Server route host: "launcher.localhost" name: "launcher"
+
+      let projects = Launcher.Project findMany
+      for: project in: projects {
+        Host.Program boot name: project.name entry: project.entry
+        Host.Server route host: "{project.name}.localhost" name: project.name
+      }
+
+      // each folder a program's packages are in, e.g. core/, launcher/ and example/
+      let running = Host.Program running
+      for: program in: running {
+        for: pkg in: program.packages {
+          Host.Folder watch folder: pkg.folder
+        }
+      }
+
+      // what's open drawn again with the projects booted, e.g. a home opened while they were
+      // booting, which listed the launcher alone
+      let now = Time now
+      let redraw = UI.Redraw new at: now
+      UI.Renderers push type: "UI.Redraw" event: redraw
+    }
+  }
+
+  // Takes a saved package into each program that loads it, unless it's the text the program already
+  // runs, e.g. after the browser's own commit. A save from an editor then shows where it's drawn.
+  //
+  // It adopts the text rather than committing it, since the file already holds it, so it never
+  // writes. Each save is its own event, and they run at once, so one taken in late, e.g. a save
+  // before the last, could otherwise write its older text over the newer. For the same reason it
+  // stops once the file's changed again, and leaves the rest to that save's event.
+  saved Index.Code {
+    input Host.FileChanged
+
+    (code)source {
+      let text = Host.Folder read file: input.file
+      if: text isNothing then: { return }
+      let hash = text sha256
+
+      let running = Host.Program running
+      for: program in: running {
+        for: pkg in: program.packages {
+          unless: pkg.file is input.file then: { next }
+          if: pkg.hash isNot hash then: {
+            // saved again since: the newer save's event takes it in
+            let latest = Host.Folder read file: input.file
+            unless: latest is text then: { return }
+            // the command runs in the program, reading module and text from these names
+            let names = Ref new module: pkg.module text: text
+            try: {
+              Host.Program run name: program.name
+                command: "Index.Program adopt module: module text: text"
+                names: names
+            }
+            catch: error {
+              Launcher.Launcher problems name: program.name error: error
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // Shows a save that doesn't boot on the tray, so it's seen without a terminal. The program keeps
+  // running what it ran.
+  problems Index.Code {
+    input {
+      name Index.String
+      // The [Index.Error](Index.Error) its commit failed with, with its message and cause.
+      error
+    }
+
+    (code)source {
+      Desktop.Tray update
+        tray: "Launcher.Tray"
+        badge: "!"
+        tooltip: "{input.name} doesn't boot: {input.error.message}"
+    }
+  }
+
+  // Passes the alarm on to each project, so its [Scheduled](Scheduled) events fire on their own.
+  ring Index.Code {
+    input Events.Alarm
+
+    (code)source {
+      let event = Ref new {
+        at input.at
+        since input.since
+      }
+
+      let projects = Launcher.Project findMany
+
+      for: project in: projects {
+        Host.Program dispatch
+          name: project.name
+          type: "Events.Alarm"
+          event: event
+      }
+    }
+  }
+
+  // Each program running, the launcher first, with what the menu shows. That's its label, whether
+  // it booted, and where its browser and folder are.
+  programs Index.Code {
+    output Index.List
+
+    (code)source {
+      let running = Host.Program running
+      collect: program in: running {
+        let label program.name
+        if: program.problems exists then: {
+          let label "{program.name}: doesn't boot"
+        }
+        let failures = self failures folder: program.folder
+        Ref new {
+          name program.name
+          label
+          url "http://{program.name}.localhost:{self.port}/ui/Browser.Browser.view"
+          folder program.folder
+          entry program.entry
+          failures
+        }
+      }
+    }
+  }
+
+  // A program's latest failures, newest first, at most 10, each with its file and its label, e.g.
+  // `Nov 16, 09:00:02  Sql.RecordNotFound in Todo.Todo.toggle`.
+  failures Index.Code {
+    input {
+      // The program's folder, which holds its failures in `.backstep/failures/`.
+      folder Index.String
+    }
+    output Index.List
+
+    (code)source {
+      // their names are when they were written, so reversed, the newest are first
+      let files = Host.Folder list folder: "{input.folder}/.backstep/failures"
+      let failures = List new
+      for: file in: files.reversed {
+        if: failures.length is 10 then: { break }
+        unless: file endsWith: ".kdl" then: { next }
+        // only its start, which holds its header, since a file can be large, e.g. a run's texts
+        let text = Host.Folder read file: file limit: 8000
+        if: text isNothing then: { next }
+
+        // leave out one that can't be read, e.g. written by an older runtime, not the rest with it
+        try: {
+          let failure = Run.Failure header text: text
+        }
+        catch: error { next }
+
+        // its label: when it failed, in this machine's time, and what failed
+        let {
+          time (date-time)"{failure.at}"
+          when time local
+          label "{when}  {failure.error}"
+        }
+        if: failure.code exists then: {
+          let label "{when}  {failure.error} in {failure.code}"
+        }
+        // one that failed the same way again, by how many times, e.g. ×37
+        if: failure.count > 1 then: {
+          let label "{label}  ×{failure.count}"
+        }
+        failures add: Ref new label: label file: file
+      }
+      failures
+    }
+  }
+
+  // `#true` when the launcher starts at login.
+  login Index.Code {
+    output Index.Boolean
+
+    (code)source {
+      let status = Desktop.Login status
+      status is "registered"
+    }
+  }
+
+  // The place a link to a screen opens, e.g. an error's Debug: `app`, in the Backstep app, or
+  // `web`, in the web browser. It's the Backstep app unless you've chosen.
+  linksIn Index.Code {
+    output Index.String
+
+    (code)source {
+      Launcher.Setting read name: "links" default: "app"
+    }
+  }
+
+  // `#true` when links open in the Backstep app.
+  inApp Index.Code {
+    output Index.Boolean
+
+    (code)source {
+      self linksIn is "app"
+    }
+  }
+
+  // `#true` when links open in the web browser.
+  inWeb Index.Code {
+    output Index.Boolean
+
+    (code)source {
+      self linksIn is "web"
+    }
+  }
+
+  // Chooses where links open: `app` or `web`.
+  openLinksIn Index.Code {
+    input {
+      // The place links open, `app` or `web`.
+      to Index.String
+    }
+
+    (code)source {
+      Launcher.Setting set name: "links" value: input.to
+    }
+  }
+
+  // Starts the launcher at login, or stops it.
+  toggleLogin Index.Code {
+    (code)source {
+      if: self login then: {
+        Desktop.Login unregister
+        return
+      }
+      Desktop.Login register
+    }
+  }
+
+  // Opens a program's browser in a window of its own, or another of its screens, e.g. a failure's
+  // replay, and clears the tray's badge.
+  openBrowser Index.Code {
+    input {
+      // The program to open, e.g. `todo`.
+      program Index.String
+      // The screen to open. It's `Browser.Browser.view` unless given.
+      screen Index.String Index.Optional
+      // The screen's params, e.g. a replay's file.
+      params Index.Optional
+    }
+
+    (code)source {
+      let screen = input.screen ifAbsent: "Browser.Browser.view"
+      let opened = Desktop.Window open program: input.program screen: screen params: input.params
+      unless: opened then: {
+        let link = self webLink program: input.program screen: screen params: input.params
+        Desktop.Workspace open url: link
+      }
+      Desktop.Tray update tray: "Launcher.Tray" badge: "" tooltip: "Backstep"
+    }
+  }
+
+  // A program asking to open a screen, e.g. a failure's Debug on a web page: in the Backstep app,
+  // unless you chose the web for links. Answers whether it opened, so the page opens it in its
+  // place if not.
+  opening Index.Code {
+    input Host.Opening
+    output Index.Boolean
+
+    (code)source {
+      if: self inWeb then: { return #false }
+      Desktop.Window open program: input.program screen: input.screen params: input.params
+    }
+  }
+
+  // A program's screen on the web, as this host serves it, e.g.
+  // `http://todo.localhost:8787/ui/Browser.Browser.view?path=Todo.Todo`.
+  webLink Index.Code {
+    input {
+      program Index.String
+      screen Index.String
+      params Index.Optional
+    }
+    output Index.String
+
+    (code)source {
+      let link = "http://{input.program}.localhost:{self.port}/ui/{input.screen}"
+      if: input.params isNothing then: { return link }
+      let {
+        names Mirror values of: input.params
+        pairs List new
+      }
+      for: name in: names {
+        let value = input.params get: name
+        let encoded = "{value}" urlEncoded
+        pairs add: "{name}={encoded}"
+      }
+      if: pairs.isEmpty then: { return link }
+      let query = pairs join: "&"
+      "{link}?{query}"
+    }
+  }
+}
+
+// A preference of yours, by name, e.g. `links`, where links open. Your preferences get a row each,
+// kept in the launcher's database.
+Setting Sql.DurableTable {
+  // The preference's name, e.g. `links`.
+  name Sql.Text
+  // The preference's value, e.g. `app`.
+  value Sql.Text
+
+  // A setting's value, or its default if it's never been set.
+  read Index.Code {
+    input {
+      name Index.String
+      default Index.String
+    }
+    output Index.String
+
+    (code)source {
+      let wanted = Ref new name: input.name
+      let found = self findMany where: wanted
+      let setting = found.first
+      if: setting isNothing then: { return input.default }
+      setting.value
+    }
+  }
+
+  // Sets a setting's value, making it the first time.
+  set Index.Code {
+    input {
+      name Index.String
+      value Index.String
+    }
+
+    (code)source {
+      let wanted = Ref new name: input.name
+      let found = self findMany where: wanted
+      let setting = found.first
+      if: setting isNothing then: {
+        return self create name: input.name value: input.value
+      }
+      self update id: setting.id value: input.value
+    }
+  }
+}
+
+// A program the launcher keeps running, by its entry package.
+Project Sql.DurableTable {
+  // The program's name, e.g. `todo`, served at `todo.localhost:8787`.
+  name Sql.Text
+  // The program's entry package's file, e.g. `/Users/me/backstep/example/todo.kdl`.
+  entry Sql.Text
+
+  // Adds a project by choosing its entry package, names it by its file, e.g. `todo` for `todo.kdl`,
+  // and starts it.
+  add Index.Code {
+    (code)source {
+      let entry = Desktop.Workspace choose prompt: "Add a project" extension: "kdl"
+      if: entry isNothing then: { return }
+
+      // its name from its file's, e.g. todo for /Users/me/backstep/example/todo.kdl
+      let {
+        folders entry split: "/"
+        file folders at: folders.length
+        pieces file split: "."
+        name pieces.first
+      }
+      self create name: name entry: entry
+      Launcher.Launcher start
+    }
+  }
+
+  // Removes a project by name, and stops it.
+  remove Index.Code {
+    input {
+      name Index.String
+    }
+
+    (code)source {
+      let projects = self findMany
+      for: project in: projects {
+        if: project.name is input.name then: {
+          self delete id: project.id
+          Host.Program stop name: input.name
+        }
+      }
+    }
+  }
+}
+
+// The screen the browser app opens to, as Xcode's welcome window. It shows the app's logo, name and
+// version, and a way to add a project, beside each program the launcher keeps running. Each program
+// opens in a browser of its own.
+Home Index.Ref {
+  view UI.View theme=Launcher.Theme {
+    state {
+      projects Launcher.Home.projects
+      effects Index.List
+      opening Launcher.Home.opening
+    }
+
+    (ui)layout {
+      // drawn again, e.g. once the launcher's booted its projects, they're listed again
+      on-redraw {
+        let projects = self projects
+      }
+      row {
+        // the app: its logo, name and version, centered, and its actions at the foot
+        column scrolls=#false style="welcome" {
+          spacer
+          row {
+            spacer
+            image "backstep" size=120
+            spacer
+          }
+          row {
+            spacer
+            title "Backstep" style="hero"
+            spacer
+          }
+          row {
+            spacer
+            text "Version 0.1.0" style="version"
+            spacer
+          }
+          spacer
+          button "Add Project…" icon="add" style="action" {
+            on-tap {
+              Launcher.Project add
+              let projects = self projects
+            }
+          }
+        }
+
+        // each program, by name and folder, opened by a tap
+        pane width=520 style="projects" {
+          list gap=4 empty="No projects yet" {
+            for: project in: projects {
+              entry project.name icon="package" note=project.place style="project" {
+                on-tap {
+                  let effects = self opening program: project.name
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // Each program as the home lists it: its name, and its folder from `~`, e.g.
+  // `~/Documents/self/backstep/example`.
+  projects Index.Code {
+    output Index.List
+
+    (code)source {
+      let programs = Launcher.Launcher programs
+      collect: program in: programs {
+        // a folder in a home folder, /Users/me/…, from ~
+        let place program.folder
+        let parts = place split: "/"
+        let top = parts at: 2
+        if: top is "Users" then: {
+          let inHome = select: part at: i in: parts { i > 3 }
+          let tail = inHome join: "/"
+          let place "~/{tail}"
+        }
+        Ref new name: program.name place: place
+      }
+    }
+  }
+
+  // Opens a program's browser in a window of its own, and closes the home, as the screen's effects.
+  opening Index.Code {
+    input {
+      // The program to open, e.g. `todo`.
+      program Index.String
+    }
+    output Index.List
+
+    (code)source {
+      // window to open
+      let window = UI.Effect new {
+        kind "window"
+        program input.program
+        screen "Browser.Browser.view"
+        params Ref new
+      }
+      // close the launcher
+      let close = UI.Effect new kind: "close"
+
+      let effects = List new
+      effects add: window; add: close
+      effects
+    }
+  }
+}
+
+// The home's look, which is the browser's, with a welcome window's, as Xcode's. The app is on the
+// left, on the ground, and the projects are on the right, on a well.
+Theme Browser.Theme {
+  styles {
+    welcome UI.Style padding=28 gap=8
+    hero UI.Style size=34 weight=bold
+    version UI.Style color=muted size=13
+    action UI.Style background=surface radius="0" padding=12 weight=medium color=text {
+      macos UI.Style
+    }
+    projects UI.Style background="#ffffff" padding=10
+    project UI.Style padding=8 radius="0" color="#000000" {
+      selected UI.Style background=selected
+    }
+  }
+
+  icons {
+    add symbol="plus.square" glyph="plus-square" color=muted
+  }
+}
+
+// The launcher's icon in the menu bar, and its menu: each program, then adding one.
+Tray Desktop.Tray icon="backstep" tooltip="Backstep" {
+  menu Desktop.MenuView {
+    state {
+      programs Launcher.Launcher.programs
+      login Launcher.Launcher.login
+      inApp Launcher.Launcher.inApp
+      inWeb Launcher.Launcher.inWeb
+    }
+
+    (menu)layout {
+      for: program in: programs {
+        menu program.label {
+          item "Open in Browser" {
+            on-choose {
+              Launcher.Launcher openBrowser program: program.name
+            }
+          }
+          item "Open in Web Browser" {
+            on-choose {
+              Desktop.Workspace open url: program.url
+            }
+          }
+          item "Show Folder" {
+            on-choose {
+              Desktop.Workspace open file: program.folder
+            }
+          }
+          item "Open Entry Package" {
+            on-choose {
+              Desktop.Workspace open file: program.entry
+            }
+          }
+          menu "Failures" {
+            for: failure in: program.failures {
+              item failure.label {
+                on-choose {
+                  let params = Ref new debug: failure.file
+                  Launcher.Launcher openBrowser program: program.name
+                    params: params
+                }
+              }
+            }
+            if: program.failures isEmpty then: {
+              item "None" enabled=#false
+            }
+          }
+          divider
+          item "Remove" {
+            on-choose {
+              Launcher.Project remove name: program.name
+            }
+          }
+        }
+      }
+      divider
+      item "Add Project…" {
+        on-choose {
+          Launcher.Project add
+        }
+      }
+      menu "Open Links In" {
+        item "Backstep App" checked=inApp {
+          on-choose {
+            Launcher.Launcher openLinksIn to: "app"
+          }
+        }
+        item "Web Browser" checked=inWeb {
+          on-choose {
+            Launcher.Launcher openLinksIn to: "web"
+          }
+        }
+      }
+      item "Start at Login" checked=login {
+        on-choose {
+          Launcher.Launcher toggleLogin
+        }
+      }
+    }
+  }
+}
+
+ProjectSwitcher Index.Ref {
+  view UI.View {
+    state {
+      projects Launcher.Home.projects
+    }
+
+    (ui)layout {
+      column {
+        list gap=4 empty="No projects yet" {
+          for: project in: projects {
+            entry project.name selected=#true icon="package" note=project.place style="project" {
+              on-tap {
+                let effects = self opening program: project.name
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  opening Launcher.Home.opening
+}

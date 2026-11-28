@@ -1,0 +1,24 @@
+{
+  "name": "backstep",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "bs": "./runtime/bs.ts"
+  },
+  "dependencies": {
+    "@bgotink/kdl": "0.4.1"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.1",
+    "esbuild": "0.25.10",
+    "prettier": "3.6.2",
+    "typescript": "5.9.3"
+  },
+  "scripts": {
+    "format": "prettier --write runtime",
+    "check": "tsc -p .",
+    "bundle": "esbuild runtime/client.ts --bundle --format=esm --platform=browser --target=es2022 --outfile=web/runtime.js && esbuild runtime/embed.ts --bundle --format=iife --platform=neutral --main-fields=module,main --target=safari17 --outfile=swift/Sources/Backstep/Resources/runtime.js && rm -rf swift/Sources/Backstep/Resources/core swift/Sources/Backstep/Resources/web && cp -R core swift/Sources/Backstep/Resources/core && cp -R web swift/Sources/Backstep/Resources/web",
+    "build-launcher": "launcher/macos/build.sh"
+  }
+}

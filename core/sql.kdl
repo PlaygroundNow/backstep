@@ -1,0 +1,183 @@
+// Tables of records, kept in the host's SQL database. A ref that links
+// [DurableTable](Sql.DurableTable) is a table. Its slots that link a column type are its columns,
+// and each record is a slot that links the table.
+//
+// Only running a statement is left to the host. The rest is code here, so a table can be copied,
+// overridden or mixed in.
+package Sql "@indexes/core/index"
+
+// The host's SQL database, e.g. a Durable Object's SQLite or a local file. It's the one thing a
+// table needs from the host.
+Database Index.Ref {
+  // Runs a statement. Its values fill `?1`, `?2` and so on, in order, e.g. `exec sql: "select …
+  // where id = ?1" values: id`. Answers its rows, each with its columns as slots. The host provides
+  // it.
+  exec Index.Code {
+    input {
+      // The statement to run, e.g. `select id, data from "Todo.Todo" where id = ?1`.
+      sql Index.String
+      // The values for the statement, one or a list, e.g. `id`, or `where not order` for `?1`, `?2`
+      // and `?3`.
+      values Index.Optional
+    }
+    output Index.List
+  }
+}
+
+// The error of no record with an id, e.g. `Sql.RecordNotFound raise table: Todo.Todo id: 9`.
+RecordNotFound Index.Ref
+
+// A table in the host's own database. It has a row per record, with the columns kept as JSON, so a
+// new column needs no migration.
+DurableTable Index.Ref {
+  // Makes its table if there isn't one, and answers its name, e.g. `Todo.Todo`.
+  migrate Index.Code {
+    output Index.String
+
+    (code)source {
+      let table = self path
+      Sql.Database exec sql: "create table if not exists \"{table}\" (id integer primary key autoincrement, data text not null)"
+      table
+    }
+  }
+
+  // A row as a record that links the table. It has the columns of the row's data, typed as the
+  // table declares them, and its `id`.
+  record Index.Code {
+    input {
+      // The row, with its id and data, e.g. `id=1 data="{…}"`.
+      row
+    }
+
+    (code)source {
+      let data = input.row.data parseJson
+      self new from: data id: input.row.id
+    }
+  }
+
+  // The record with an id.
+  find Index.Code {
+    input {
+      // The record's id, e.g. `1`.
+      id Index.Number
+    }
+
+    (code)source {
+      let table = self migrate
+      let rows = Sql.Database exec sql: "select id, data from \"{table}\" where id = ?1"
+        values: input.id
+      let row = rows first
+      if: row isNothing then: {
+        Sql.RecordNotFound raise table: table id: input.id
+      }
+      self record row: row
+    }
+  }
+
+  // The records that have every column in `where` and don't have every column in `not`, ordered by
+  // `order_by`, with records that lack it last.
+  findMany Index.Code {
+    input {
+      // The values a record has, e.g. `done=#false`.
+      where Index.Optional
+      // The values a record doesn't have all of, e.g. `done=#true`.
+      not Index.Optional
+      // The column to order by, e.g. `due`.
+      order_by Index.String Index.Optional
+    }
+    output Index.List
+
+    (code)source {
+      let table = self migrate
+
+      // where and not as JSON, which SQLite's json_each compares a record's columns with,
+      // and the column to order by, "" for none
+      let {
+        matching "{}"
+        without ""
+        order input.order_by ifAbsent: ""
+      }
+      if: input.where exists then: { let matching = input.where toJson }
+      if: input.not exists then: { let without = input.not toJson }
+
+      let rows = Sql.Database exec sql: "select id, data from \"{table}\" where not exists (select 1 from json_each(?1) w where json_extract(data, '$.' || w.key) is not w.value) and (?2 = '' or exists (select 1 from json_each(?2) n where json_extract(data, '$.' || n.key) is not n.value)) order by case when ?3 = '' then 0 else json_extract(data, '$.' || ?3) is null end, case when ?3 = '' then null else json_extract(data, '$.' || ?3) end, id"
+        values: {
+          matching
+          without
+          order
+        }
+
+      collect: row in: rows {
+        self record row: row
+      }
+    }
+  }
+
+  // Adds a record, and answers it with its id.
+  create Index.Code {
+    // The record's columns, e.g. `title: "Call Ana"`.
+    input
+
+    (code)source {
+      let table = self migrate
+      let data = input toJson
+      let rows = Sql.Database exec sql: "insert into \"{table}\" (data) values (?1) returning id, data"
+        values: data
+      let row = rows first
+      self record row: row
+    }
+  }
+
+  // Changes a record's columns, and answers it.
+  update Index.Code {
+    // The record's id, and the columns to change, e.g. `id: 1 done: #true`.
+    input Index.Ref {
+      id Index.Number
+    }
+
+    (code)source {
+      let table = self migrate
+      let changes = input toJson
+      let rows = Sql.Database exec sql: "update \"{table}\" set data = json_remove(json_patch(data, ?2), '$.id') where id = ?1 returning id, data"
+        values: {
+          input.id
+          changes
+        }
+      let row = rows first
+      if: row isNothing then: {
+        Sql.RecordNotFound raise table: table id: input.id
+      }
+      self record row: row
+    }
+  }
+
+  // Removes a record, and answers it as it was.
+  delete Index.Code {
+    input {
+      id Index.Number
+    }
+
+    (code)source {
+      let table = self migrate
+      let rows = Sql.Database exec sql: "delete from \"{table}\" where id = ?1 returning id, data"
+        values: input.id
+      let row = rows first
+      if: row isNothing then: {
+        Sql.RecordNotFound raise table: table id: input.id
+      }
+      self record row: row
+    }
+  }
+}
+
+// A text column.
+Text Index.String
+
+// A true or false column.
+Boolean Index.Boolean
+
+// A time column. It's kept as ISO 8601 text, e.g. `"2026-11-16T09:00:00Z"`, and read as a time.
+Timestamp Index.Time
+
+// The default of a timestamp column, which is the time the record is created.
+Now Index.Ref

@@ -1,0 +1,63 @@
+// The package of records that come due. A table links [Table](Scheduled.Table), and an event fires
+// when each record comes due.
+package Scheduled "@indexes/core/index" "@indexes/core/events"
+
+// A table whose records come due. Its `sync` slot names the records to schedule, and its column
+// linking [At](Scheduled.At) says when each comes due.
+Table Index.Ref {
+  // The records to schedule, e.g. a `findMany` of the ones still to do.
+  sync
+}
+
+// A timestamp column that says when a record comes due.
+At Index.Ref
+
+// The event for a record that comes due. Its `ref` is the record's table, e.g. `ref=Todo.Todo`.
+Scheduled Events.Event {
+  // The data of the event, which is what came due.
+  data {
+    // The record that came due.
+    row Index.Ref
+  }
+}
+
+// The scheduler that fires [Scheduled](Scheduled.Scheduled) for each record that came due between
+// two rings of the host's alarm.
+Scheduler Index.Ref {
+  // The event slot for the host's alarm ringing.
+  evt_alarm Events.Alarm Scheduled.Scheduler.tick
+
+  // Fires [Scheduled](Scheduled.Scheduled) for each record that came due since the alarm last rang,
+  // up to now. It checks each table linking [Table](Scheduled.Table), and the records its `sync`
+  // answers.
+  tick Index.Code {
+    input Events.Alarm
+
+    (code)source {
+      let tables = Scheduled.Table linkedBy
+      for: table in: tables {
+        // its column linking At, e.g. due
+        let column = table slotLinking path: "Scheduled.At"
+        if: column isNothing then: { next }
+
+        // the records its sync answers, e.g. the todos still to do,
+        // each fired once it comes due after the alarm last rang, up to now
+        let records = table sync
+        for: record in: records {
+          // e.g. (date-time)"2026-09-15T09:49:00Z" for a todo's due
+          let at = record get: column
+          if: at isNothing then: { next }
+          unless: at isAfter: input.since then: { next }
+          if: at isAfter: input.at then: { next }
+
+          let event = Scheduled.Scheduled new {
+            ref table.path
+            at
+            data Ref new row: record
+          }
+          event dispatch
+        }
+      }
+    }
+  }
+}
