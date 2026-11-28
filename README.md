@@ -87,9 +87,11 @@ Todo Sql.DurableTable {
 
 By linking `Sql.DurableTable`, `Todo.Todo` inherits the functions of a table in the host's own database, e.g. `find`, `create` and `update`. Its `view` is a screen in the ui dialect: ref data may be bound to part (component) arguments directly. Its handlers, e.g. `on-tap`, and its `toggle` run in the code dialect, and `open` is `findMany` with its input bound.
 
+![The todo screen in the macOS app: a field, a New Todo button, and one todo](assets/todo.png)
+
 Programmers use the browser to read the index and commit changes to data, code or UI slots.
 
-![The browser, open at Todo.Todo.view: the packages, Todo.Todo's slots, and the view's layout](assets/browser.png)
+![The browser in the macOS app, open at Todo.Todo.view: Todo.Todo's slots, and the view's layout in the ui dialect](assets/browser.png)
 
 The runtime is written in TypeScript, so the same program runs in Node.js, on a server, in a web page and in the macOS app.
 
